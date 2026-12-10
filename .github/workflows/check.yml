@@ -16,6 +16,7 @@ jobs:
       - uses: actions/setup-go@v7.1.0
         with:
           go-version-file: hooks-go/go.mod
-          # hooks-go has no module dependencies, so there is nothing to cache.
+          # Caching stays off: only factlint/frontend-go has module
+          # dependencies, and they are downloaded on every run.
           cache: false
       - run: bash scripts/check.sh

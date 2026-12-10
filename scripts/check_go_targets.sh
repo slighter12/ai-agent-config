@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Builds hooks-go for every supported GOOS: linux, darwin, and windows, the
-# platforms named in the build tags under internal/securepath.
+# Builds every Go module for every supported GOOS: linux, darwin, and windows,
+# the platforms named in the build tags under hooks-go/internal/securepath.
 #
 # Building ./... rather than the library packages alone is deliberate: it
 # includes the cmd/... main packages, so the link step runs and resolves the
-# //go:linkname syscall.openat bridge used on darwin. A failure there is
-# invisible to `go test` on the host platform.
+# //go:linkname syscall.openat bridge hooks-go uses on darwin. A failure there
+# is invisible to `go test` on the host platform.
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
@@ -24,20 +24,26 @@ TARGETS=(
   windows/amd64
 )
 
-cd "$ROOT_DIR/hooks-go"
+MODULES=(
+  hooks-go
+  factlint
+  factlint/frontend-go
+)
 
 failed=()
-for target in "${TARGETS[@]}"; do
-  goos="${target%/*}"
-  goarch="${target#*/}"
-  printf '%-16s ' "$target"
-  if output="$(GOOS="$goos" GOARCH="$goarch" go build ./... 2>&1)"; then
-    echo "ok"
-  else
-    echo "FAIL"
-    failed+=("$target")
-    printf '%s\n' "$output" | sed 's/^/    /'
-  fi
+for module in "${MODULES[@]}"; do
+  for target in "${TARGETS[@]}"; do
+    goos="${target%/*}"
+    goarch="${target#*/}"
+    printf '%-22s %-16s ' "$module" "$target"
+    if output="$(GOOS="$goos" GOARCH="$goarch" go -C "$ROOT_DIR/$module" build ./... 2>&1)"; then
+      echo "ok"
+    else
+      echo "FAIL"
+      failed+=("$module:$target")
+      printf '%s\n' "$output" | sed 's/^/    /'
+    fi
+  done
 done
 
 if [ ${#failed[@]} -gt 0 ]; then
@@ -47,4 +53,4 @@ if [ ${#failed[@]} -gt 0 ]; then
 fi
 
 echo ""
-echo "All ${#TARGETS[@]} targets built."
+echo "All ${#MODULES[@]} modules built for ${#TARGETS[@]} targets."

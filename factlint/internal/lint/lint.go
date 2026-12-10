@@ -32,6 +32,9 @@ type facts struct {
 	Frontend struct {
 		Language  string `json:"language"`
 		Precision string `json:"precision"`
+		// Build is the build configuration the facts describe, in the
+		// front-end's own terms; nothing here depends on it.
+		Build json.RawMessage `json:"build"`
 	} `json:"frontend"`
 	Functions []function `json:"functions"`
 	Allows    []allow    `json:"allows"`
@@ -58,7 +61,9 @@ type unresolved struct {
 
 type allow struct {
 	At     string `json:"at"`
+	Covers string `json:"covers"`
 	Rule   string `json:"rule"`
+	Count  string `json:"count"`
 	Until  string `json:"until"`
 	By     string `json:"by"`
 	Reason string `json:"reason"`
@@ -95,6 +100,21 @@ type site struct {
 	rule, in, target, at, text string
 }
 
+// finding is one line of output. Its kind, never its text, decides how it is
+// treated: the text carries rule messages, which are free text.
+type finding struct {
+	kind findingKind
+	text string
+}
+
+type findingKind int
+
+const (
+	exceptionProblem findingKind = iota
+	aboveBaseline
+	belowBaseline
+)
+
 // Run checks the facts and returns the process exit code: 0 clean, 1 findings,
 // 2 when an input is missing, malformed, or refers to something the facts do
 // not contain.
@@ -105,7 +125,7 @@ func Run(opts Options, stdout, stderr io.Writer) int {
 		return 2
 	}
 	for _, f := range findings {
-		fmt.Fprintln(stdout, f)
+		fmt.Fprintln(stdout, f.text)
 	}
 	if len(findings) > 0 {
 		return 1
@@ -113,7 +133,7 @@ func Run(opts Options, stdout, stderr io.Writer) int {
 	return 0
 }
 
-func check(opts Options) ([]string, error) {
+func check(opts Options) ([]finding, error) {
 	var fc facts
 	if err := load(opts.FactsPath, &fc); err != nil {
 		return nil, fmt.Errorf("facts: %w", err)
@@ -199,26 +219,48 @@ func check(opts Options) ([]string, error) {
 		}
 	}
 
-	var findings []string
-	used := make([]bool, len(fc.Allows))
+	// An exception excuses as many violations of its rule on its line as its
+	// count says, the first ones in the order of the facts; the rest stay
+	// findings. A violation without a position is on no line, so no
+	// exception excuses it.
+	var findings []finding
+	room := make([]int, len(fc.Allows))
+	for i, a := range fc.Allows {
+		if allowProblem(a, ruleIDs, opts.Today) == "" {
+			room[i], _ = excuses(a)
+		}
+	}
+	excused := make([]int, len(fc.Allows))
 	kept := violations[:0]
 	for _, v := range violations {
-		suppressed := false
+		suppressed, full := false, -1
 		for i, a := range fc.Allows {
-			if a.Rule == v.rule && covers(a.At, v.at) && allowProblem(a, ruleIDs, opts.Today) == "" {
-				used[i], suppressed = true, true
+			if suppressed || v.at == "" || room[i] == 0 || a.Rule != v.rule || a.Covers != line(v.at) {
+				continue
 			}
+			if excused[i] == room[i] {
+				full = i
+				continue
+			}
+			excused[i]++
+			suppressed = true
 		}
 		if !suppressed {
+			if full >= 0 {
+				v.text += fmt.Sprintf(" (the exception at %s excuses %d on this line)", fc.Allows[full].At, room[full])
+			}
 			kept = append(kept, v)
 		}
 	}
 	violations = kept
 	for i, a := range fc.Allows {
-		if p := allowProblem(a, ruleIDs, opts.Today); p != "" {
-			findings = append(findings, fmt.Sprintf("%s: invalid exception: %s", a.At, p))
-		} else if !used[i] {
-			findings = append(findings, fmt.Sprintf("%s: unused exception for %s: remove it", a.At, a.Rule))
+		switch p := allowProblem(a, ruleIDs, opts.Today); {
+		case p != "":
+			findings = append(findings, finding{exceptionProblem, fmt.Sprintf("%s: invalid exception: %s", a.At, p)})
+		case excused[i] == 0:
+			findings = append(findings, finding{exceptionProblem, fmt.Sprintf("%s: unused exception for %s: remove it", a.At, a.Rule)})
+		case excused[i] < room[i]:
+			findings = append(findings, finding{exceptionProblem, fmt.Sprintf("%s: exception for %s excuses %d violations but its line has only %d: lower count= to %d", a.At, a.Rule, room[i], excused[i], excused[i])})
 		}
 	}
 
@@ -239,14 +281,14 @@ func check(opts Options) ([]string, error) {
 		// is never written, so it stays a finding.
 		kept := ratcheted[:0]
 		for _, f := range ratcheted {
-			if baseExists && !strings.Contains(f, ": baseline is stale: ") {
+			if baseExists && f.kind == aboveBaseline {
 				kept = append(kept, f)
 			}
 		}
 		ratcheted = kept
 	}
 	findings = append(findings, ratcheted...)
-	sort.Strings(findings)
+	sort.Slice(findings, func(i, j int) bool { return findings[i].text < findings[j].text })
 	return findings, nil
 }
 
@@ -254,7 +296,7 @@ func check(opts Options) ([]string, error) {
 // are findings; counts below it are findings too, so the baseline can only
 // shrink. next receives the baseline a write would store: never more than the
 // old one when it exists.
-func ratchet(what string, sites []site, old []baselineEntry, oldExists bool, next *[]baselineEntry) []string {
+func ratchet(what string, sites []site, old []baselineEntry, oldExists bool, next *[]baselineEntry) []finding {
 	key := func(rule, in, target string) string { return rule + "\x00" + in + "\x00" + target }
 	current := map[string][]site{}
 	var order []string
@@ -267,12 +309,12 @@ func ratchet(what string, sites []site, old []baselineEntry, oldExists bool, nex
 	}
 	sort.Strings(order)
 	allowed := map[string]int{}
-	var findings []string
+	var findings []finding
 	for _, e := range old {
 		k := key(e.Rule, e.In, e.Target)
 		allowed[k] = e.Count
 		if n := len(current[k]); n < e.Count {
-			findings = append(findings, fmt.Sprintf("%s in %s: baseline is stale: %d %s(s) recorded, %d remain; run with -write-baseline to lock in the improvement", e.Rule, e.In, e.Count, what, n))
+			findings = append(findings, finding{belowBaseline, fmt.Sprintf("%s in %s: baseline is stale: %d %s(s) recorded, %d remain; run with -write-baseline to lock in the improvement", e.Rule, e.In, e.Count, what, n)})
 		}
 	}
 	for _, k := range order {
@@ -290,7 +332,7 @@ func ratchet(what string, sites []site, old []baselineEntry, oldExists bool, nex
 				if allowed[k] > 0 {
 					text += " (baseline allows " + strconv.Itoa(allowed[k]) + " here, found " + strconv.Itoa(len(ss)) + ")"
 				}
-				findings = append(findings, text)
+				findings = append(findings, finding{aboveBaseline, text})
 			}
 		}
 	}
@@ -309,21 +351,10 @@ func where(at string, f *function) string {
 	return f.ID
 }
 
-// covers reports whether an exception comment at allowAt applies to a use at
-// useAt: same file, on the same line or the line directly above.
-func covers(allowAt, useAt string) bool {
-	af, al, ok1 := splitAt(allowAt)
-	uf, ul, ok2 := splitAt(useAt)
-	return ok1 && ok2 && af == uf && (al == ul || al+1 == ul)
-}
-
-func splitAt(at string) (string, int, bool) {
-	i := strings.LastIndexByte(at, ':')
-	if i < 0 {
-		return "", 0, false
-	}
-	n, err := strconv.Atoi(at[i+1:])
-	return at[:i], n, err == nil
+// line strips the column from a file:line:column position, leaving the
+// file:line form in which an exception names the line it covers.
+func line(at string) string {
+	return at[:max(strings.LastIndexByte(at, ':'), 0)]
 }
 
 func allowProblem(a allow, ruleIDs map[string]bool, today time.Time) string {
@@ -332,6 +363,11 @@ func allowProblem(a allow, ruleIDs map[string]bool, today time.Time) string {
 		return fmt.Sprintf("unknown rule %q", a.Rule)
 	case a.By == "" || a.Reason == "":
 		return "by= and reason= are required"
+	case a.Covers == "":
+		return "the facts do not say which line it covers"
+	}
+	if _, ok := excuses(a); !ok {
+		return "count= must be a whole number, 1 or more"
 	}
 	until, err := time.Parse("2006-01-02", a.Until)
 	if err != nil {
@@ -341,6 +377,15 @@ func allowProblem(a allow, ruleIDs map[string]bool, today time.Time) string {
 		return fmt.Sprintf("expired on %s; fix the code or renew with human approval", a.Until)
 	}
 	return ""
+}
+
+// excuses returns how many violations a excuses: one unless it carries a count.
+func excuses(a allow) (int, bool) {
+	if a.Count == "" {
+		return 1, true
+	}
+	n, err := strconv.Atoi(a.Count)
+	return n, err == nil && n >= 1
 }
 
 func load(path string, into any) error {

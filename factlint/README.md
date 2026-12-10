@@ -15,6 +15,13 @@ packages and every main-module package they import; code no selected program
 links, such as mocks used only by tests, is left out. The default `./...`
 analyzes everything, mocks included.
 
+One run covers one build configuration: the one the go command uses in the
+front-end's environment (`GOOS`, `GOARCH`, `CGO_ENABLED`, `GOFLAGS`) with the
+build tags given with `-tags`. The front-end asks the go command what that
+is and records it in the facts. Files that build constraints exclude from
+that configuration are not analyzed; run the front-end and `factlint` once
+per configuration that ships.
+
 Exit codes: `0` clean, `1` findings, `2` an input is missing, malformed, or
 names something the facts do not contain.
 
@@ -31,8 +38,47 @@ names something the facts do not contain.
 
 One record per function body. `uses` lists every function the body calls
 (`kind: call`) or takes the value of (`kind: ref`); `via` is `static`,
-`interface`, or `funcvalue`. `unresolved` lists calls the front-end could not
-link to any callee. `frontend.precision` is `typed` or `syntactic`.
+`interface`, `funcvalue`, `init`, or `instance`. `unresolved` lists calls the
+front-end could not link to any callee. `frontend.precision` is `typed` or
+`syntactic`; `frontend.build` describes the build configuration in the
+front-end's own terms (for Go: `goos`, `goarch`, `cgo`, `tags`).
+
+A position (`at`) is `file:line:column`, where the code is written; the Go
+front-end ignores `//line` directives. A call is at its call expression. A
+reference is where the function's name is written, once for each place: in
+`f := pkg.Target` it is on that line, however often `f` is then passed on.
+A place that names a generic function references that function and every
+instance of it the body takes the value of. An empty position means the
+source has no such place; an implicit conversion to an interface has none. Uses are not deduplicated: two uses of
+one function on one line are two entries, so a baseline counts both.
+
+Every record has its own `id`, and the facts are the same bytes on every run
+over the same code. A declared function has its plain name, such as
+`pkg.F`, `(*pkg.T).M`, or `pkg.F$1` for the first function literal in `F`,
+and a rule names it that way. The Go compiler also makes functions of its
+own, and some print like a declared one: the wrapper that gives a type the
+unexported method of an embedded type from another package, next to a method
+of that name the type declares itself, and the wrapper through which a
+generic body calls a method of a generic type. Such a function says what it
+is after the name, as in `(*pkg.U).m [wrapper for func (*other.T).m()]`.
+Compiler-made functions that are one thing built several times share one
+record.
+
+The Go front-end adds uses that no call expression spells out:
+
+- every function uses its package's `init` (`via: init`), which runs first
+  and itself calls the initializers of the imported packages;
+- a conversion to an interface references every method of the converted
+  value (`kind: ref`, `via: interface`), since any code holding the
+  interface may call them, and every method of the types reflection reaches
+  from it: through pointers, slices, arrays, channels, maps, struct fields,
+  and the parameters and results of methods and function types. That is how
+  `fmt`, `encoding/json`, and `text/template` come to call a method of a
+  field's value. Methods that stay inside a dependency are left out;
+- a use of an instance of a generic function is also a use of the generic
+  function, so a rule names `pkg.F` or `(*pkg.T[E]).M` with the type
+  parameters as declared, not `pkg.F[int]`; and the generic function uses
+  each of its instances (`via: instance`).
 
 ### Rules
 
@@ -69,10 +115,19 @@ review.
 
 ```go
 //factlint:allow <rule-id> until=2027-01-31 by=<who approved> reason=<why>
+//factlint:allow <rule-id> count=2 until=2027-01-31 by=<who approved> reason=<why>
 ```
 
-On the offending line or the line above it. An incomplete, expired, or unused
-exception is a finding.
+An exception covers exactly one line: its own when it trails code, the next
+when it stands alone. The front-end decides which and records it as `covers`
+(`file:line`); `factlint` suppresses only that rule's violations on that line
+of that file, and only one of them unless the exception says `count=N`
+(recorded as `count`).
+Violations beyond the count stay findings. A count above the violations on
+the line is a finding too, so an exception shrinks with the code. A violation
+with an empty position is on no line, so no exception excuses it; only the
+baseline can hold it. An incomplete, expired, or unused exception is a
+finding.
 
 ## Fail-closed behavior
 
@@ -82,15 +137,43 @@ exception is a finding.
   rule cannot be proven past it.
 - `forbid-reach` refuses facts whose precision is not `typed`.
 - The Go front-end refuses a module with load or type errors.
+- A call to a function of the analyzed packages that has no Go body
+  (assembly, `//go:linkname`) is unresolved.
 
 ## Known limits
 
-- Code that a dependency calls back, such as a handler a framework invokes, is
-  reachable only from the function that hands it over.
+- Dependency bodies are not analyzed, so a forbidden function reached only
+  inside a dependency is not seen.
+- Reaching any function of a package reaches everything its initializers
+  reference, because every function uses its package's `init`. In a program
+  that registers its components from `init`, a "this entry must not reach X"
+  rule therefore reports paths that never run.
+- Facts for very large programs are large, mostly because a conversion of a
+  large struct to an interface references every method reflection can reach
+  in it. The Kubernetes apiserver gives about 3 GB of facts, with a peak of
+  about 7 GB of memory in the front-end and 11 GB in `factlint`, and hundreds
+  of unresolved calls that any rule rooted at `main` must baseline.
+- Code that a dependency calls back is reachable only from the function that
+  hands it over: a function value where its value is taken, a method where
+  its receiver, or a value that holds it, is converted to an interface. A
+  value already inside an interface when it is handed over was converted
+  somewhere else, and is reachable from there. A method that a generic
+  dependency calls through a type parameter's constraint, with no interface
+  conversion in the analyzed packages, is not linked.
+- One run covers one build configuration; code in files that its build
+  constraints exclude is not analyzed.
+- A rule constrains one entry function, not every program root.
+- Exceptions have no maximum `until`, and `by` is free text; review is the
+  guard.
 - Interface calls link to every implementation among the analyzed packages,
   whether or not that implementation is ever constructed.
+- A use of one instance of a generic function reaches every instance of it,
+  through the generic function they share.
 - Calls through function values link to every function of that signature
   whose value is taken somewhere, which can report paths that never run.
 - Reflection is reported as unresolved only at `reflect.Value.Call`.
+- A function taken as a value and then only called, as in
+  `f := pkg.Target; f()`, is recorded as a call where `f()` stands, not
+  where `pkg.Target` is written.
 - `-write-baseline` on a deleted baseline records everything again; the
   deletion is visible in review but not blocked.
