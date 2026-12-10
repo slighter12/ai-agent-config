@@ -97,3 +97,7 @@ type tag[T any] struct{}
 // Capture and tag are analyzed, and nothing they do with their type argument
 // calls its methods; no value of tag[loud] holds a loud.
 func EntryKeep() (loud, any) { return Capture(loud{}), tag[loud]{} }
+
+// The method of an instance of a dependency's generic type has no body
+// here, and is a function the compiler makes all the same.
+func LoadInt(p *atomic.Pointer[int]) *int { return p.Load() }

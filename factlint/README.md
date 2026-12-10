@@ -13,7 +13,8 @@ go -C factlint run ./cmd/factlint -facts facts.json -rules factlint.rules.json -
 The front-end's arguments name the programs to analyze. Facts cover those
 packages and every main-module package they import; code no selected program
 links, such as mocks used only by tests, is left out. The default `./...`
-analyzes everything, mocks included.
+analyzes everything, mocks included. `_test.go` files are never analyzed: no
+rule sees what a test uses.
 
 One run covers one build configuration: the one the go command uses in the
 front-end's environment (`GOOS`, `GOARCH`, `CGO_ENABLED`, `GOFLAGS`) with the
@@ -23,7 +24,8 @@ that configuration are not analyzed; run the front-end and `factlint` once
 per configuration that ships.
 
 Exit codes: `0` clean, `1` findings, `2` an input is missing, malformed,
-incomplete, or names something the facts do not contain.
+incomplete, or names something the facts do not contain. Findings go to
+standard output, one per line; errors and notes go to standard error.
 
 ## Files
 
@@ -34,13 +36,54 @@ incomplete, or names something the facts do not contain.
 | `factlint.baseline.json` | `factlint -write-baseline` | yes |
 | `//factlint:allow` comments | a person | yes |
 
-### Facts (format 1)
+### Facts (format 3)
 
 One record per function body. `uses` lists every function the body calls
-(`kind: call`) or takes the value of (`kind: ref`); `via` is `static`,
-`interface`, `funcvalue`, `init`, or `instance`. `unresolved` lists calls the
-front-end could not link to any callee. `frontend.precision` is `typed` or
-`syntactic`; `frontend.build` describes the build configuration in the
+(`kind: call`) or takes the value of (`kind: ref`). `via` says which kind of
+use it is, whatever the target:
+
+| `via` | The use | Who made it |
+|---|---|---|
+| `static` | a call of, or a reference to, a function the source names | the source |
+| `interface` | a call of, or a reference to, the method of an interface | the source |
+| `impl` | a method that the interface call at that position may run | the front-end |
+| `convert` | a method that a value carries into an interface | the front-end |
+| `funcvalue` | a function that the call through a function value may run | the front-end |
+| `init` | a package initializer | the front-end |
+| `instance` | an instance of the generic function that has the use | the front-end |
+
+The first two are what the type checker knows for certain. The others are
+the front-end's account of what may run, and say more than ever happens.
+
+The written uses of a body that a package's source writes are read from the
+source, with the type checker's answer to what each name stands for. They
+are there whatever the compiler builds of the code: after a `panic`, a
+`return` or an endless loop, in `_ = pkg.F`, under `if false`. A written use
+names the function as declared: the method `(pkg.T).M` for `e.M()` on a type
+that embeds `T` and for `p.M()` on a `*T`, the generic function without type
+arguments, the method of the interface for a call through an interface or
+through the constraint of a type parameter. The other kinds, and the uses of
+the functions the compiler makes (an instance, the function that stands for
+a method value), are read from the compiler's instructions, which hold no
+code that cannot run. So is all of a body the compiler makes: the record of
+an instance has no uses in code that cannot run, the record of its generic
+function has them.
+
+`pkg` is the package whose source writes the body: that of a declared
+function, of the function around a function literal, and, for a package
+initializer, of the package whose variables it sets. A body the compiler
+makes (a wrapper, an instance of a generic function) is written in no
+package and has no `pkg`; the source of an instance is the record of its
+generic function. `parent` is the function between whose braces the body is
+written: the one around a function literal, or around the body of a `for
+range` loop over an iterator function, which is a function of its own.
+`stands_for` names, for a body the compiler makes, the declared function it
+stands for: the generic function of an instance, the method that a wrapper
+calls. `dynamic_calls` counts the calls in the body through an
+interface or a function value, when there are any, and `reflective_calls`
+those that reflection makes. `unresolved` lists calls
+the front-end could not link to any callee. `frontend.precision` is `typed`
+or `syntactic`; `frontend.build` describes the build configuration in the
 front-end's own terms (for Go: `goos`, `goarch`, `cgo`, `tags`).
 
 The facts also say what was analyzed, so that `factlint` can tell a function
@@ -49,26 +92,46 @@ the analyzed packages, and `function_count` is the number of records.
 `unrecorded` lists every function that a use names and no record describes,
 once, with the package it belongs to (`id`, `pkg`): an instance belongs to
 the package of its generic function, and the method of an interface, which
-is no function body, has an empty `pkg`. An `unresolved` entry that stands
+is no function body, has an empty `pkg`. An instance of a generic function
+or method of a dependency, such as `slices.Sort[[]int, int]` or
+`(*sync/atomic.Pointer[int]).Load`, has no record either; its entry names
+the generic function as `stands_for`. An `unresolved` entry that stands
 for a use of a function without a body names that function as its `target`.
+`declared` lists every function that exists to be named, used or not: the
+functions and methods the analyzed packages declare, the ones every other
+loaded package (each package they import, directly or not) exports, and the
+methods of the interfaces among them. A rule may name any of them. Of a
+package that is not analyzed, only functions and methods with an exported
+name are listed, whatever the type of a method: no source of another
+package can name the others.
+`embedded` lists every method that an interface among those has from an
+interface it embeds, named through the interface that has it (`id`), with
+the method as the embedded interface declares it (`stands_for`). A use
+names the latter, so the former is no target; the list is there to say so.
 
 A position (`at`) is `file:line:column`, where the code is written; the Go
 front-end ignores `//line` directives. A call is at its opening parenthesis,
 or at the `go` or `defer` keyword of a statement that starts with one. A
 reference is where the function's name is written, once for each place: in
-`f := pkg.Target` it is on that line, however often `f` is then passed on.
+`f := pkg.Target` it is on that line, however often `f` is then passed on
+or called. A function literal is referenced where it stands, or called
+where the call is when it is called on the spot.
 A place that names a generic function references that function and every
 instance of it the body takes the value of. An empty position means the
 source has no such place. An implicit conversion to an interface has none;
-neither has the call of the iterator in a `for range` over a function, nor a
-method value taken through a type parameter, which in an instance is a
-method the source does not name. Uses are not deduplicated: two uses of one
-function on one line are two entries, so a baseline counts both.
+neither has the call a `for range` loop makes of an iterator that is a
+function value, nor a method value taken through a type parameter, which in
+an instance is a method the source does not name. Uses are not deduplicated: two uses of one
+function on one line are two entries, so a baseline counts both. One place
+in the source is one use of each function it names, though: no record holds
+the same use (`target`, `kind`, `via`) twice at one position.
 
 Every record has its own `id`, and the facts are the same bytes on every run
 over the same code. A declared function has its plain name, such as
 `pkg.F`, `(*pkg.T).M`, or `pkg.F$1` for the first function literal in `F`,
-and a rule names it that way. The Go compiler also makes functions of its
+and a rule names it that way. A function without a name (`func _()`), for
+which the compiler builds nothing, has a record as `pkg._`, which holds what
+all such functions of the package write, their function literals included. The Go compiler also makes functions of its
 own, and some print like a declared one: the wrapper that gives a type the
 unexported method of an embedded type from another package, next to a method
 of that name the type declares itself, and the wrapper through which a
@@ -77,14 +140,23 @@ is after the name, as in `(*pkg.U).m [wrapper for func (*other.T).m()]`.
 Compiler-made functions that are one thing built several times share one
 record. So do all bodies whose ids print alike: the instances of a generic
 function over two types of one name, each local to a function, are one
-record that holds the uses and unresolved calls of both.
+record that holds the uses and unresolved calls of both. What the bodies
+have in common is held once, and `dynamic_calls` and `reflective_calls` are
+those of the body with the most, not the sum: the bodies are the same code
+built again.
 
 The Go front-end adds uses that no call expression spells out:
 
 - every function uses its package's `init` (`via: init`), which runs first
-  and itself calls the initializers of the imported packages;
+  and itself calls the initializers of the imported packages and the `init`
+  functions its package declares (`via: init` too);
+- a use of a function the compiler makes to stand for a method is also a
+  use of that method, of the same kind and at the same place: the method
+  value `x.M` and the method expression `T.M` reference `(T).M$bound` and
+  `(T).M$thunk`, and `(T).M` as well (`via: static`), or the method of the
+  interface when `x` is one (`via: interface`);
 - a conversion to an interface references every method of the converted
-  value (`kind: ref`, `via: interface`), since any code holding the
+  value (`kind: ref`, `via: convert`), since any code holding the
   interface may call them, and every method of the types reflection reaches
   from it: through pointers, slices, arrays, channels, maps, struct fields,
   and the parameters and results of methods and function types. That is how
@@ -93,11 +165,16 @@ The Go front-end adds uses that no call expression spells out:
 - a use of an instance of a generic function is also a use of the generic
   function, so a rule names `pkg.F` or `(*pkg.T[E]).M` with the type
   parameters as declared, not `pkg.F[int]`; and the generic function uses
-  each of its instances (`via: instance`);
+  each of its instances (`via: instance`). The method of a generic
+  interface is named the same way: a use of `(pkg.I[int]).M` is also a use
+  of `(pkg.I[E]).M`. In a generic body, an interface over a type parameter
+  of that body (`pkg.I[Y]`) is no instance, and a use of its method is one
+  of `(pkg.I[E]).M` only; each instance of the body says which instance of
+  the interface it uses;
 - a use of an instance of a dependency's generic function, or of a method of
   a dependency's generic type, references the methods of every type
   argument as a conversion to an interface would (`kind: ref`,
-  `via: interface`, at the position of the use), since the body, which is
+  `via: convert`, at the position of the use), since the body, which is
   not analyzed, may convert a value of that type or call its methods through
   the type parameter's constraint. A conversion of a dependency's generic
   type to an interface does the same for its type arguments.
@@ -110,7 +187,15 @@ The Go front-end adds uses that no call expression spells out:
   "rules": [
     {
       "id": "worker-no-body-capture",
-      "kind": "forbid-reach",
+      "kind": "forbid-use",
+      "package": "radar/internal/delivery/worker",
+      "target": "radar/internal/delivery/api/middleware.CaptureRequestBodyForErrorLog",
+      "message": "the worker must not capture request bodies; remove the middleware",
+      "evidence": "8ea334a (fails on its parent)"
+    },
+    {
+      "id": "worker-server-no-body-capture",
+      "kind": "forbid-static-reach",
       "entry": "radar/internal/delivery/worker.NewServer",
       "target": "radar/internal/delivery/api/middleware.CaptureRequestBodyForErrorLog",
       "message": "the worker must not capture request bodies; remove the middleware",
@@ -120,10 +205,103 @@ The Go front-end adds uses that no call expression spells out:
 }
 ```
 
-`forbid-reach` fails when `target` is called or referenced by `entry` or by
-anything reachable from it. `message` names the fix. `evidence` records the
-commit on which the rule was shown to fail; a rule with no real past mistake
-behind it does not belong here.
+`message` names the fix. `evidence` records the commit on which the rule was
+shown to fail; a rule with no real past mistake behind it does not belong
+here. A finding is `file:line:column: rule: message [path]`, at the
+offending use. A rule with a field its kind does not take, or without one it
+needs, is an error.
+
+The first two kinds use only what the source writes (`via: static` and
+`via: interface`), which the type checker knows for certain. Prefer them.
+
+**`forbid-use`**: the code of a scope must not directly use `target`. The
+scope is `package`, an import path (`a/b`) or, with `/...`, that package and
+every package below it (`a/b/...`); or `function`, the id of one function.
+A violation is a call of `target` or a reference to it (its value taken or
+passed, a method value, a method expression) that the source of a function
+in the scope writes. A package's functions are those with that `pkg`: its
+declared functions, their function literals, and the initializers of its
+package-level variables. What is written at package level (`var _ = pkg.F`,
+the initializer of a variable) is read from the source of the package's
+`var` declarations and reported once, in the record of the package
+initializer `pkg.init`: in the scope of the package, and of no function
+the package declares. What those functions call is not looked at: a
+function is not what it calls.
+
+- A call through an interface uses the method of the interface, not the
+  methods that implement it: to forbid the call, name the method of the
+  interface, `(pkg.Iface).Method`, as `target`.
+- A use of an instance of a generic function is a use of the generic
+  function: name `pkg.F`, `(*pkg.T[E]).M`, or `(pkg.I[E]).M` for the method
+  of a generic interface, with the type parameters as declared; that names
+  every instance. The body of a generic function counts once, as written,
+  however many instances it has. The method of one instance of a generic
+  interface, `(pkg.I[int]).M`, can be named too, but only while something
+  uses it; after that the rule is an error.
+- A method is named as declared: `(pkg.T).M`, whichever type it is used
+  through. A target that names a function the compiler makes is an error
+  that says which declared function to name: `(*pkg.T).M` for a method
+  declared on `T`, `(pkg.E).M` for a method `E` has from an embedded `T`, an
+  instance such as `pkg.F[int]`. No source names those, so such a rule could
+  never fail. That holds for an instance of a generic function or method of
+  a dependency as well: `slices.Sort[[]int, int]` and
+  `(*sync/atomic.Pointer[int]).Load` are errors that name `slices.Sort` and
+  `(*sync/atomic.Pointer[T]).Load`. The same holds for
+  `forbid-static-reach`.
+- A method that an interface has from an interface it embeds is named where
+  it is declared: `(pkg.I).M` for a call through an interface that embeds
+  `I`. A target that names it through the embedding interface is an error,
+  for every kind of rule, that says which method to name.
+- A `function` scope holds everything written between the function's
+  braces: its function literals, the literals inside those, and the bodies
+  of its loops over iterator functions.
+- Uses the front-end makes (`impl`, `convert`, `funcvalue`, `init`,
+  `instance`) never count.
+
+**`forbid-static-reach`**: `entry` must not reach `target` through static
+calls, written references, and the instances of generic functions. The
+search stops at a call through an interface or a function value, and does
+not use package initializers or the methods a value carries into an
+interface. An unresolved call on the way is not a finding. The rule
+therefore does not claim that `target` cannot run; for each such rule a note
+on standard error says how much the search left out, and changes no exit
+code:
+
+```
+factlint: note: worker-server-no-body-capture: searched 75 function(s) from radar/internal/delivery/worker.NewServer and did not follow 29 call(s) through an interface or a function value, 0 use(s) of a function without a Go body, and 0 reflective call(s); what those run is not checked
+```
+
+The functions searched are records: the entry and the declared functions
+on the way, and also the function literals, the bodies of loops over
+iterator functions, and the functions the compiler makes (an instance, the
+function that stands for a method value) that the search goes through. The
+counts are those of the functions searched. A generic function that has
+instances is not counted: each instance searched makes its calls over
+again, a call through the constraint of a type parameter as a call of the
+method the type argument has, and is counted instead, so a call in a
+generic body counts once for each instance.
+
+Neither kind sees an indirect route: a function that reaches `target` only
+through an interface, or through a callback that some other code
+registered. Cover such a route where it is written: put a `forbid-use` rule
+on the package or function whose source registers the callback or hands
+over the implementation.
+
+**`forbid-reach`** (secondary): `entry` must not reach `target` through any
+use, the front-end's guesses included. That includes the written uses, so
+it reports a method where its value is taken (`x.M`, `T.M`) and a function
+in code that cannot run. It cannot miss a route that the facts
+hold, and it reports every unresolved call on the way as a finding. The
+price is noise: an interface call leads to every implementation and a call
+through a function value to every function of that signature, so that
+nearly everything becomes reachable. In Caddy (commit 23ef0d1, the program
+`./cmd/caddy`), whose main module declares 2,101 functions and methods that
+have a body, the entry `cmdFmt` reaches 2,084 of them this way; 26 run, and
+`forbid-static-reach` reaches 100, the 26 among them. Function literals and
+compiler-made functions are not counted; with the module's 160 package
+initializers and `init` functions, the numbers are 2,241 of 2,261. Most paths that
+`forbid-reach` reports are such artifacts. Use it where a rule must fail
+closed and its baseline is worth keeping.
 
 ### Baseline
 
@@ -148,18 +326,38 @@ of that file, and only one of them unless the exception says `count=N`
 Violations beyond the count stay findings. A count above the violations on
 the line is a finding too, so an exception shrinks with the code. A violation
 with an empty position is on no line, so no exception excuses it; only the
-baseline can hold it. That includes the call of the iterator in a
-`for range` over a function and a method value taken through a type
-parameter. An incomplete, expired, or unused exception is a
-finding.
+baseline can hold it. That includes the call a `for range` loop makes of
+an iterator that is a function value, and, in an instance, a method value
+taken through a type parameter. An incomplete, expired, or unused exception
+is a finding.
 
 ## Fail-closed behavior
 
-- A rule whose `entry` or `target` is not in the facts is an error, so a
-  rename cannot silently disable it.
-- An unresolved call reachable from a rule's entry is a finding, because the
-  rule cannot be proven past it.
-- `forbid-reach` refuses facts whose precision is not `typed`.
+- A rule whose `entry` has no record, whose `target` is neither used nor
+  declared (see `declared` above), or whose `package` or `function` matches
+  no record is an error, so a rename cannot silently disable it. A target
+  that exists and that nothing uses any more is a pass: a function of the
+  analyzed packages, or one that a loaded package exports, such as
+  `os.Getenv`. A package that no analyzed package imports any more, even
+  indirectly, is not loaded, and a target in it is an error. So is a
+  function or method of a dependency whose name is not exported, unless a
+  use names it.
+- A rule whose `target` is a method named through an interface that only
+  has it from an interface it embeds is an error that names the method as
+  declared.
+- A `forbid-use` or `forbid-static-reach` rule whose `target` is a function
+  the compiler makes is an error, whether it has a record or is an instance
+  of a dependency's generic function.
+- A rule of an unknown kind, with an unknown field, without a field its kind
+  needs, or with a field of another kind is an error.
+- For `forbid-reach`, an unresolved call reachable from the rule's entry is
+  a finding, because the rule cannot be proven past it.
+- Every rule kind refuses facts whose precision is not `typed`.
+- Facts in which a function is written inside one that has no record are
+  an error.
+- Facts of another format, or with a `via` that is not listed above, are an
+  error: a kind of use that is not known would pass for one the source does
+  not write.
 - The Go front-end refuses a module with load or type errors.
 - A call to a function of the analyzed packages that has no Go body
   (assembly, `//go:linkname`) is unresolved.
@@ -175,16 +373,40 @@ finding.
   for the package each `unrecorded` function is said to belong to, so a
   function of an analyzed package that is listed with another package, or
   with none, passes for one that has no record by right.
+- What `factlint` takes from the front-end without a check of its own:
+  `pkg`, `parent` and `stands_for` of a record, the `pkg` and `stands_for`
+  of an `unrecorded` function, and the lists `declared` and `embedded`. It
+  checks only that every `parent` has a record. They decide which records
+  are in the scope of a `forbid-use` rule, which targets exist, and which
+  are functions the compiler makes; a front-end bug in them is not detected
+  here, and shows up as a rule that passes or fails wrongly. Facts edited by
+  hand are out of scope: the facts are a program's output, generated anew
+  for each run and never committed.
 - Each input file is one JSON value; anything after it is an error.
 
 ## Known limits
 
 - Dependency bodies are not analyzed, so a forbidden function reached only
   inside a dependency is not seen.
-- Reaching any function of a package reaches everything its initializers
-  reference, because every function uses its package's `init`. In a program
-  that registers its components from `init`, a "this entry must not reach X"
-  rule therefore reports paths that never run.
+- `forbid-use` and `forbid-static-reach` do not see what runs through an
+  interface, a function value, a package initializer, reflection, or a
+  dependency that calls back; see Rules for how to cover a registration.
+  For `forbid-static-reach` that includes a call of a function without a Go
+  body and a reflective call, which its note counts and only `forbid-reach`
+  reports.
+- `forbid-use` and `forbid-static-reach` do not see through `//go:linkname`:
+  a use of a function declared as another name for `target` is a use of
+  that declaration, which has no body, not of `target`.
+- `_test.go` files are not analyzed.
+- `forbid-use` has no scope of one file.
+- A reach rule reports a use once for each record that holds it: a use in a
+  generic body is reported for the generic function and for each instance
+  reached, and a method value of the target is reported where it is
+  written and in the compiler-made function that stands for it.
+- For `forbid-reach`, reaching any function of a package reaches everything
+  its initializers reference, because every function uses its package's
+  `init`. In a program that registers its components from `init`, a "this
+  entry must not reach X" rule therefore reports paths that never run.
 - Facts for very large programs are large, mostly because a conversion of a
   large struct to an interface references every method reflection can reach
   in it. The Kubernetes apiserver gives about 3 GB of facts, with a peak of
@@ -199,25 +421,30 @@ finding.
   that uses the instance, whether or not the dependency ever calls them.
 - One run covers one build configuration; code in files that its build
   constraints exclude is not analyzed.
-- A rule constrains one entry function, not every program root.
+- A reach rule constrains one entry function, not every program root.
 - Exceptions have no maximum `until`, and `by` is free text; review is the
   guard.
-- Interface calls link to the method of every type that implements the
-  interface, whichever body makes the call: every such method that the
-  analyzed packages declare, whether or not a value of that type is ever
-  made, and the methods of the other types (an instance of a generic type,
-  a type that has the method from an embedded field, a type of a
-  dependency) that a recorded body calls, converts to an interface, or
-  hands to a dependency. A call through the constraint of a type parameter
-  in a generic body links the same way, to every implementation of the
-  constraint; the instances of that body add the method each one calls.
+- Interface calls link (`via: impl`) to the method of every type that
+  implements the interface, whichever body makes the call: every such
+  method that the analyzed packages declare on a type that is not generic,
+  whether or not a value of that type is ever made, and the methods of the
+  other types (an instance of a generic type, a type that has the method
+  from an embedded field, a type of a dependency) that a recorded body
+  calls, converts to an interface, or hands to a dependency. The method of
+  a generic type is linked only for the instances of the type that come up
+  that way. A call through the constraint of a type parameter in a generic
+  body links the same way, to every implementation of the constraint; the
+  instances of that body add the method each one calls. A call links each
+  method once, however many instances of a generic type have it.
 - A use of one instance of a generic function reaches every instance of it,
   through the generic function they share.
 - Calls through function values link to every function of that signature
   whose value is taken somewhere, which can report paths that never run.
 - Reflection is reported as unresolved only at `reflect.Value.Call`.
-- A function taken as a value and then only called, as in
-  `f := pkg.Target; f()`, is recorded as a call where `f()` stands, not
-  where `pkg.Target` is written.
+- A function taken as a value and then called, as in
+  `f := pkg.Target; f()`, is referenced where `pkg.Target` is written; the
+  call `f()` is no use of its own.
+- A scope or an entry that names a body the compiler makes (an instance, a
+  wrapper) has what the compiler built: no uses in code that cannot run.
 - `-write-baseline` on a deleted baseline records everything again; the
   deletion is visible in review but not blocked.

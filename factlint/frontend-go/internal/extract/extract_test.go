@@ -1,6 +1,7 @@
 package extract
 
 import (
+	"cmp"
 	"encoding/json"
 	"os/exec"
 	"reflect"
@@ -31,7 +32,7 @@ func TestRunExtractsUses(t *testing.T) {
 		{"(*app/worker.Server).setup", Use{"app/mw.CaptureBody", "worker/worker.go:27:11", "ref", "static"}},
 		// An interface call links to the interface method and to the implementation.
 		{"(*app/worker.Server).setup", Use{"(app/worker.Saver).Save", "worker/worker.go:28:18", "call", "interface"}},
-		{"(*app/worker.Server).setup", Use{"(*app/store.Mem).Save", "worker/worker.go:28:18", "call", "interface"}},
+		{"(*app/worker.Server).setup", Use{"(*app/store.Mem).Save", "worker/worker.go:28:18", "call", "impl"}},
 		{"(*app/store.Mem).Save", Use{"app/store.audit", "store/store.go:5:50", "call", "static"}},
 		// A goroutine body is reached through its closure.
 		{"(*app/worker.Server).setup", Use{"(*app/worker.Server).setup$1", "worker/worker.go:29:2", "call", "static"}},
@@ -94,7 +95,7 @@ func TestRunLeavesOutCodeTheProgramDoesNotLink(t *testing.T) {
 				continue
 			}
 			for _, u := range f.Uses {
-				if u.Via == "interface" {
+				if u.Via == "interface" || u.Via == "impl" {
 					targets = append(targets, u.Target)
 				}
 			}
@@ -183,7 +184,7 @@ func TestRunReachesPackageInitializers(t *testing.T) {
 func TestRunReachesMethodsOfValuesConvertedToInterfaces(t *testing.T) {
 	_, byID := cases(t)
 	// The conversion is implicit: nothing in the source says where it is.
-	want := Use{"(cases/handed.quiet).String", "", "ref", "interface"}
+	want := Use{"(cases/handed.quiet).String", "", "ref", "convert"}
 	found := false
 	for _, u := range byID["cases/handed.Entry"].Uses {
 		found = found || u == want
@@ -469,7 +470,7 @@ func TestRunReachesMethodsOfNestedTypes(t *testing.T) {
 	// Dependencies have no bodies in the facts; a wrapper that only calls
 	// into one leads nowhere.
 	for _, u := range byID["cases/nested.Dependency"].Uses {
-		if u.Via == "interface" {
+		if u.Via == "convert" {
 			t.Errorf("Dependency: use of a method that stays inside a dependency: %+v", u)
 		}
 	}
@@ -556,8 +557,8 @@ func TestRunRejectsABuildConfigurationGoCannotRead(t *testing.T) {
 func TestRunSaysWhatWasAnalyzed(t *testing.T) {
 	facts, byID := cases(t)
 	wantPackages := []string{
-		"cases/cmd/prog", "cases/generic", "cases/handed", "cases/initfunc", "cases/initvar", "cases/lines", "cases/mw",
-		"cases/nested", "cases/nobody", "cases/nobody/user", "cases/prodonly", "cases/promoted", "cases/promoted/inner", "cases/tagged", "cases/wrapped",
+		"cases/cmd/prog", "cases/edges", "cases/generic", "cases/handed", "cases/initfunc", "cases/initvar", "cases/lines", "cases/mw",
+		"cases/nested", "cases/nobody", "cases/nobody/user", "cases/prodonly", "cases/promoted", "cases/promoted/inner", "cases/tagged", "cases/wrapped", "cases/written",
 	}
 	if !reflect.DeepEqual(facts.Packages, wantPackages) {
 		t.Errorf("packages = %q, want %q", facts.Packages, wantPackages)
@@ -659,12 +660,12 @@ func TestRunReachesMethodsOfTypeArgumentsOfDependencies(t *testing.T) {
 			t.Errorf("%s uses %s at %q, want %q", c.in, c.target, got, c.want)
 		}
 	}
-	if want := (Use{"(depuser/use.Q).String", "use/use.go:17:35", "ref", "interface"}); !hasUse(byID["depuser/use.Show"], want) {
+	if want := (Use{"(depuser/use.Q).String", "use/use.go:17:35", "ref", "convert"}); !hasUse(byID["depuser/use.Show"], want) {
 		t.Errorf("Show: missing use %+v\ngot: %+v", want, byID["depuser/use.Show"].Uses)
 	}
 	// The instance belongs to the package of its generic function, which
 	// was not analyzed, so it has no record.
-	for _, want := range []Unrecorded{{"deplib/d.Show[depuser/use.Q]", "deplib/d"}, {"(deplib/d.Box[depuser/use.Q]).String", "deplib/d"}} {
+	for _, want := range []Unrecorded{{"deplib/d.Show[depuser/use.Q]", "deplib/d", "deplib/d.Show"}, {"(deplib/d.Box[depuser/use.Q]).String", "deplib/d", "(deplib/d.Box[T]).String"}} {
 		if !slices.Contains(facts.Unrecorded, want) {
 			t.Errorf("unrecorded functions lack %+v\ngot: %+v", want, facts.Unrecorded)
 		}
@@ -698,12 +699,12 @@ func TestRunLinksTheBodiesOnlyADependencyReaches(t *testing.T) {
 		want Use
 	}{
 		{"(depuser/found.shown[int]).String", Use{"(depuser/found.I).Do", "found/found.go:29:45", "call", "interface"}},
-		{"(depuser/found.shown[int]).String", Use{"(depuser/found.impl).Do", "found/found.go:29:45", "call", "interface"}},
-		{"(depuser/found.tagged[int]).String", Use{"(depuser/found.impl).Do", "found/found.go:36:46", "call", "interface"}},
-		{"(depuser/found.boxed[int]).String", Use{"(depuser/found.impl).Do", "found/found.go:44:45", "call", "interface"}},
+		{"(depuser/found.shown[int]).String", Use{"(depuser/found.impl).Do", "found/found.go:29:45", "call", "impl"}},
+		{"(depuser/found.tagged[int]).String", Use{"(depuser/found.impl).Do", "found/found.go:36:46", "call", "impl"}},
+		{"(depuser/found.boxed[int]).String", Use{"(depuser/found.impl).Do", "found/found.go:44:45", "call", "impl"}},
 		{"(depuser/found.calls[int]).String", Use{"depuser/found.capture", "found/found.go:57:39", "call", "funcvalue"}},
 		{"(depuser/found.refs[int]).String", Use{"depuser/found.capture", "found/found.go:64:41", "ref", "static"}},
-		{"(depuser/found.converts[int]).String", Use{"(depuser/found.impl).Do", "", "ref", "interface"}},
+		{"(depuser/found.converts[int]).String", Use{"(depuser/found.impl).Do", "", "ref", "convert"}},
 	} {
 		if !hasUse(byID[c.in], c.want) {
 			t.Errorf("%s: missing use %+v\ngot: %+v", c.in, c.want, byID[c.in].Uses)
@@ -773,5 +774,564 @@ func TestRunGivesReferencesNobodyWroteNoPosition(t *testing.T) {
 	}
 	if !reaches(byID, "cases/generic.EntryBind", "cases/mw.CaptureBody") {
 		t.Error("the method value taken in the instance is not reachable")
+	}
+	// The instance references it all the same, as written code does: a
+	// search through what is written goes on through it.
+	if want := (Use{target, "", "ref", "static"}); !hasUse(byID["cases/generic.Bind[cases/generic.doer]"], want) {
+		t.Errorf("Bind[doer]: missing use %+v\ngot: %+v", want, byID["cases/generic.Bind[cases/generic.doer]"].Uses)
+	}
+}
+
+// The facts say of every use which kind it is, so that a rule can keep to
+// what the source writes: no kind is told from another by what its target
+// happens to be.
+func TestRunTellsTheKindsOfUseApart(t *testing.T) {
+	_, byID := cases(t)
+	const target, method, abstract = "cases/edges.target", "(cases/edges.T).M", "(cases/edges.Doer).Do"
+	for _, c := range []struct {
+		in   string
+		want []Use
+	}{
+		// Written: a call of a function the source names, or a reference
+		// to it.
+		{"StaticCall", []Use{{target, "edges/edges.go:16:27", "call", "static"}}},
+		{"Ref", []Use{{target, "edges/edges.go:18:33", "ref", "static"}}},
+		// Written: a method value or a method expression names the method.
+		// The compiler makes a function to stand for the value; a use of
+		// that is one of the method too.
+		{"MethodValue", []Use{{method, "edges/edges.go:20:45", "ref", "static"}, {method + "$bound", "edges/edges.go:20:45", "ref", "static"}}},
+		{"MethodExpr", []Use{{method, "edges/edges.go:22:44", "ref", "static"}, {method + "$thunk", "edges/edges.go:22:44", "ref", "static"}}},
+		{"MethodExprCall", []Use{{method, "edges/edges.go:24:31", "call", "static"}, {method + "$thunk", "edges/edges.go:24:31", "call", "static"}}},
+		// Written: the method of an interface. Made: the methods the call
+		// may run.
+		{"InterfaceCall", []Use{
+			{"(*cases/edges.impl).Do", "edges/edges.go:26:34", "call", "impl"},
+			{abstract, "edges/edges.go:26:34", "call", "interface"},
+			{"(cases/edges.impl).Do", "edges/edges.go:26:34", "call", "impl"},
+		}},
+		{"InterfaceMethodValue", []Use{{abstract, "edges/edges.go:28:57", "ref", "interface"}, {abstract + "$bound", "edges/edges.go:28:57", "ref", "static"}}},
+		{"InterfaceMethodExpr", []Use{{abstract, "edges/edges.go:32:59", "ref", "interface"}, {abstract + "$thunk", "edges/edges.go:32:59", "ref", "static"}}},
+		// Made: the methods a value carries into an interface.
+		{"Convert", []Use{{"(cases/edges.impl).Do", "", "ref", "convert"}}},
+		// Made: the functions of that signature whose value is taken.
+		{"FuncValue", []Use{{target, "edges/edges.go:36:34", "call", "funcvalue"}}},
+		// Made: the instances of a generic function.
+		{"Generic", []Use{{"cases/edges.Generic[int]", "", "call", "instance"}, {target, "edges/edges.go:38:34", "call", "static"}}},
+		{"Instance", []Use{{"cases/edges.Generic", "edges/edges.go:40:26", "call", "static"}, {"cases/edges.Generic[int]", "edges/edges.go:40:26", "call", "static"}}},
+		// A name that only starts like that of an initializer is a function
+		// like any other.
+		{"CallsInitial", []Use{{"cases/edges.initial", "edges/edges.go:54:30", "call", "static"}}},
+		// Two functions stand for the method of the interface here; each
+		// place that names the method references it once.
+		{"InterfaceBoth", []Use{
+			{abstract, "edges/edges.go:57:70", "ref", "interface"}, {abstract + "$bound", "edges/edges.go:57:70", "ref", "static"}, {abstract + "$thunk", "edges/edges.go:57:70", "ref", "static"},
+			{abstract, "edges/edges.go:57:79", "ref", "interface"}, {abstract + "$bound", "edges/edges.go:57:79", "ref", "static"}, {abstract + "$thunk", "edges/edges.go:57:79", "ref", "static"},
+		}},
+	} {
+		// Made: the package initializer, which every function uses.
+		want := append([]Use{{"cases/edges.init", "", "call", "init"}}, c.want...)
+		slices.SortFunc(want, func(a, b Use) int { return cmp.Or(strings.Compare(a.At, b.At), strings.Compare(a.Target, b.Target)) })
+		if got := byID["cases/edges."+c.in].Uses; !reflect.DeepEqual(got, want) {
+			t.Errorf("%s uses\n%+v, want\n%+v", c.in, got, want)
+		}
+	}
+	// The functions that stand for a method value make the call themselves.
+	for id, want := range map[string][]Use{
+		method + "$bound":   {{method, "", "call", "static"}},
+		method + "$thunk":   {{method, "", "call", "static"}},
+		abstract + "$bound": {{"(*cases/edges.impl).Do", "", "call", "impl"}, {abstract, "", "call", "interface"}, {"(cases/edges.impl).Do", "", "call", "impl"}},
+	} {
+		if got := byID[id].Uses; !reflect.DeepEqual(got, want) {
+			t.Errorf("%s uses\n%+v, want\n%+v", id, got, want)
+		}
+	}
+	// The calls a package initializer makes of the initializers of the
+	// packages it imports, and of the init functions its package declares,
+	// are not written anywhere either.
+	for _, c := range []struct{ in, target string }{
+		{"cases/initfunc.init", "cases/mw.init"},
+		{"cases/initfunc.init", "cases/initfunc.init#1"},
+		{"cases/cmd/prog.init", "cases/initvar.init"},
+	} {
+		if want := (Use{c.target, "", "call", "init"}); !hasUse(byID[c.in], want) {
+			t.Errorf("%s: missing use %+v\ngot: %+v", c.in, want, byID[c.in].Uses)
+		}
+	}
+	// What a declared init function calls is written like any other call.
+	if want := (Use{"cases/mw.CaptureBody", "initfunc/initfunc.go:7:39", "call", "static"}); !hasUse(byID["cases/initfunc.init#1"], want) {
+		t.Errorf("init#1: missing use %+v\ngot: %+v", want, byID["cases/initfunc.init#1"].Uses)
+	}
+	for _, f := range byID {
+		for _, u := range f.Uses {
+			if rec, ok := byID[u.Target]; u.Via != "init" && (strings.HasSuffix(u.Target, ".init") || strings.Contains(u.Target, ".init#")) {
+				t.Errorf("%s: use of an initializer that is not marked as one: %+v (record: %v %+v)", f.ID, u, ok, rec.At)
+			}
+			if !slices.Contains([]string{"call static", "ref static", "call interface", "ref interface", "call impl", "ref convert", "call funcvalue", "call init", "call instance"}, u.Kind+" "+u.Via) {
+				t.Errorf("%s: use of no known kind: %+v", f.ID, u)
+			}
+		}
+	}
+}
+
+// A use of a function the compiler makes to stand for a method is a use of
+// that method where the source writes its name, in a generic body too.
+func TestRunRecordsUsesOfWrappersAsUsesOfTheMethod(t *testing.T) {
+	facts, err := Run("testdata/app", nil, []string{"./cmd/..."})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range facts.Functions {
+		if want := (Use{"(*app/worker.Server).tick", "worker/worker.go:19:8", "ref", "static"}); f.ID == "app/worker.NewServer" && !hasUse(f, want) {
+			t.Errorf("NewServer: missing use %+v\ngot: %+v", want, f.Uses)
+		}
+	}
+	_, byID := cases(t)
+	for _, c := range []struct {
+		in   string
+		want Use
+	}{
+		// The call in a generic body goes through an instantiation wrapper.
+		{"cases/wrapped.stream", Use{"(*cases/wrapped.S[T]).next", "wrapped/wrapped.go:11:15", "call", "static"}},
+		// A method value of an instance names the generic method.
+		{"cases/generic.MethodValue", Use{"(*cases/generic.Box[T]).Put", "generic/generic.go:68:53", "ref", "static"}},
+		{"cases/generic.MethodValue", Use{"(*cases/generic.Box[int]).Put", "generic/generic.go:68:53", "ref", "static"}},
+	} {
+		if !hasUse(byID[c.in], c.want) {
+			t.Errorf("%s: missing use %+v\ngot: %+v", c.in, c.want, byID[c.in].Uses)
+		}
+	}
+}
+
+// A record names the package whose source writes the body, so that a rule
+// can say "the code of this package". A body the compiler makes is written
+// in no package: a rule about a package must not count the uses of a
+// generic body once more for each of its instances.
+func TestRunSaysWhichPackageWritesABody(t *testing.T) {
+	_, byID := cases(t)
+	for id, want := range map[string]string{
+		"cases/edges.StaticCall":            "cases/edges",
+		"(cases/edges.T).M":                 "cases/edges",
+		"cases/edges.Generic":               "cases/edges",
+		"cases/edges.init":                  "cases/edges", // the initializers of package-level variables
+		"cases/initfunc.init#1":             "cases/initfunc",
+		"cases/lines.Literal$1":             "cases/lines", // a function literal
+		"cases/lines.Ranged$1":              "cases/lines", // the body of a loop over an iterator function
+		"cases/edges.Generic[int]":          "",            // an instance
+		"cases/edges.GenericLiteral$1":      "cases/edges",
+		"cases/edges.GenericLiteral[int]$1": "", // a function literal in an instance
+		"(*cases/edges.T).M":                "", // the method of the pointer, made for a method of the value
+		"(cases/edges.T).M$bound":           "",
+		"(cases/edges.T).M$thunk":           "",
+		"(*cases/wrapped.S[T]).next [instantiation wrapper of next]": "",
+		"cases/generic.Hand[int]":                                    "",
+	} {
+		if rec, ok := byID[id]; !ok || rec.Pkg != want {
+			t.Errorf("%s: has a record: %v, of package %q, want %q", id, ok, rec.Pkg, want)
+		}
+	}
+	facts, _ := cases(t)
+	for _, f := range facts.Functions {
+		if f.Pkg != "" && !slices.Contains(facts.Packages, f.Pkg) {
+			t.Errorf("%s: package %q was not analyzed", f.ID, f.Pkg)
+		}
+	}
+}
+
+// A record counts the calls of its body whose callee the type checker does
+// not know, so that a search that stops at them can say how many there were.
+func TestRunCountsCallsThroughInterfacesAndFunctionValues(t *testing.T) {
+	_, byID := cases(t)
+	for id, want := range map[string]int{
+		"cases/edges.StaticCall":           0,
+		"cases/edges.Ref":                  0,
+		"cases/edges.Convert":              0,
+		"cases/edges.InterfaceCall":        1,
+		"cases/edges.FuncValue":            1,
+		"cases/edges.InterfaceMethodValue": 0,
+		// Built once for each place that takes the value, it is one body.
+		"(cases/edges.Doer).Do$bound": 1,
+		"cases/edges.Dynamic":         3,
+		// A call through a function value that no function can be linked to.
+		"cases/edges.NoCallee": 1,
+		// Two bodies of one name: one calls a method it knows, the other
+		// calls through an interface.
+		"cases/edges.each[cases/edges.local]": 1,
+	} {
+		if rec, ok := byID[id]; !ok || rec.Dynamic != want {
+			t.Errorf("%s: has a record: %v, with %d dynamic calls, want %d", id, ok, rec.Dynamic, want)
+		}
+	}
+}
+
+// A generic body that is never instantiated is the only one that makes its
+// calls, so they are linked there: a call through an interface to every
+// implementation, and a call through the constraint of a type parameter to
+// every type that satisfies the constraint.
+func TestRunLinksInterfaceCallsInGenericBodies(t *testing.T) {
+	_, byID := cases(t)
+	for in, at := range map[string]string{
+		"cases/edges.OriginInterfaceCall":  "edges/edges.go:43:47",
+		"cases/edges.OriginConstraintCall": "edges/edges.go:45:46",
+	} {
+		want := []Use{
+			{"cases/edges.init", "", "call", "init"},
+			{"(*cases/edges.impl).Do", at, "call", "impl"},
+			{"(cases/edges.Doer).Do", at, "call", "interface"},
+			{"(cases/edges.impl).Do", at, "call", "impl"},
+		}
+		if got := byID[in].Uses; !reflect.DeepEqual(got, want) {
+			t.Errorf("%s uses\n%+v, want\n%+v", in, got, want)
+		}
+		if byID[in].Dynamic != 1 {
+			t.Errorf("%s: %d dynamic calls, want 1", in, byID[in].Dynamic)
+		}
+	}
+}
+
+// What the source writes is read from the source, so it is there whatever
+// the compiler builds: code that cannot run, a value that is thrown away, a
+// function nobody can call.
+func TestRunRecordsWhatTheSourceWritesWhateverTheCompilerBuilds(t *testing.T) {
+	facts, byID := cases(t)
+	const target, at = "cases/mw.CaptureBody", "written/written.go:"
+	for _, c := range []struct {
+		in   string
+		want Use
+	}{
+		{"cases/written.AfterPanic", Use{target, at + "27:16", "call", "static"}},
+		{"cases/written.AfterReturn", Use{target, at + "32:16", "call", "static"}},
+		{"cases/written.AfterLoop", Use{target, at + "38:16", "call", "static"}},
+		{"cases/written.Discarded", Use{target, at + "41:27", "ref", "static"}},
+		// A function literal in code that cannot run is a function all the
+		// same, and referenced where it stands.
+		{"cases/written.DeadLiteral", Use{"cases/written.DeadLiteral$1", at + "46:7", "ref", "static"}},
+		{"cases/written.DeadLiteral$1", Use{target, at + "46:30", "call", "static"}},
+		// The compiler builds nothing for a function without a name; its
+		// record holds all that is written in it.
+		{"cases/written._", Use{target, at + "50:40", "call", "static"}},
+		// A statement that starts with defer is where its call is made.
+		{"cases/written.RangeKey", Use{target, at + "131:2", "call", "static"}},
+		// What a loop over an iterator function assigns to is written in
+		// the function around the loop.
+		{"cases/written.RangeKey", Use{target, at + "129:17", "ref", "static"}},
+		// The initializer of a package-level variable is written in the
+		// package initializer.
+		{"cases/written.init", Use{target, at + "134:36", "call", "static"}},
+		// The value is taken where the name is written.
+		{"cases/written.Variable", Use{target, at + "54:10", "ref", "static"}},
+		{"cases/written.NamedIterator", Use{"cases/written.iterate", at + "62:12", "ref", "static"}},
+		// A function literal that is handed over is referenced, which is
+		// how a search through what is written gets into it.
+		{"cases/written.Passed", Use{"cases/written.Passed$1", at + "122:22", "ref", "static"}},
+		// A function literal that is called where it stands is called.
+		{"cases/written.Literals", Use{"cases/written.Literals$1", at + "18:32", "call", "static"}},
+		// A call names the method the type checker finds, whatever type it
+		// is called through.
+		{"cases/written.Methods", Use{"(cases/written.T).Value", at + "78:9", "call", "static"}},
+		{"cases/written.Methods", Use{"(cases/written.T).Value", at + "79:9", "call", "static"}},
+		{"cases/written.Methods", Use{"(*cases/written.T).Pointer", at + "80:12", "call", "static"}},
+		// A use of the method of an instance of a generic interface is one
+		// of the method as declared too.
+		{"cases/written.Fetches", Use{"(cases/written.Getter[X]).Fetch", at + "92:9", "call", "interface"}},
+		{"cases/written.Fetches", Use{"(cases/written.Getter[int]).Fetch", at + "92:9", "call", "interface"}},
+		{"cases/written.Fetches", Use{"(cases/written.Getter[X]).Fetch", at + "93:9", "ref", "interface"}},
+		{"cases/written.Fetches", Use{"(cases/written.Getter[string]).Fetch", at + "93:9", "ref", "interface"}},
+		{"cases/written.FetchesAny", Use{"(cases/written.Getter[X]).Fetch", at + "97:46", "call", "interface"}},
+		{"cases/written.FetchesAny[int]", Use{"(cases/written.Getter[X]).Fetch", at + "97:46", "call", "interface"}},
+		{"cases/written.FetchesAny[int]", Use{"(cases/written.Getter[int]).Fetch", at + "97:46", "call", "interface"}},
+		{"cases/written.FetchesSame[int]", Use{"(cases/written.Getter[int]).Fetch", at + "138:47", "call", "interface"}},
+		{"cases/written.FetchesNested", Use{"(cases/written.Getter[X]).Fetch", at + "140:51", "call", "interface"}},
+	} {
+		if !hasUse(byID[c.in], c.want) {
+			t.Errorf("%s: missing use %+v\ngot: %+v", c.in, c.want, byID[c.in].Uses)
+		}
+	}
+	// One written use is one use, whichever way it was found.
+	for id, want := range map[string]int{"cases/written.Variable": 1, "cases/written.Passed$1": 1, "cases/written.Literals$1": 1, "cases/lines.Twice": 2, "cases/lines.CallAndRef": 3} {
+		if got := usesOf(byID[id], target); len(got) != want {
+			t.Errorf("%s uses the target %d times, at %q, want %d", id, len(got), got, want)
+		}
+	}
+	// A generic body names the method of a generic interface as declared,
+	// once, whatever its own type parameters are called. The interface over
+	// a type parameter of the body is no instance: no rule can name a type
+	// that only that body knows, and it is an instance in each instance of
+	// the body.
+	const fetch = "(cases/written.Getter[X]).Fetch"
+	for id, pos := range map[string]string{"cases/written.FetchesSame": "138:47", "cases/written.FetchesAny": "97:46", "cases/written.FetchesNested": "140:51"} {
+		var named []Use
+		for _, u := range byID[id].Uses {
+			if u.Via == "interface" {
+				named = append(named, u)
+			}
+		}
+		if len(named) != 1 || named[0].Target != fetch || named[0].At != at+pos {
+			t.Errorf("%s names the methods of interfaces %+v, want only %s, once, at %s", id, named, fetch, pos)
+		}
+	}
+	for _, f := range facts.Unrecorded {
+		if strings.HasPrefix(f.ID, "(cases/written.Getter[") && !slices.Contains([]string{fetch, "(cases/written.Getter[int]).Fetch", "(cases/written.Getter[string]).Fetch", "(cases/written.Getter[[]int]).Fetch"}, f.ID) {
+			t.Errorf("%s is listed as the method of an instance of Getter", f.ID)
+		}
+	}
+	if got := usesOf(byID["cases/written.Methods"], "(cases/written.T).Value"); len(got) != 2 {
+		t.Errorf("Methods uses (T).Value at %q, want twice", got)
+	}
+}
+
+// A record says which function its own is written inside, so that a rule
+// about a function holds everything between its braces.
+func TestRunSaysWhichFunctionABodyIsWrittenInside(t *testing.T) {
+	_, byID := cases(t)
+	for id, want := range map[string]string{
+		"cases/written.Literals":     "",
+		"cases/written.Literals$1":   "cases/written.Literals",
+		"cases/written.Literals$2":   "cases/written.Literals",
+		"cases/written.Literals$2$1": "cases/written.Literals$2",
+		// The body of a loop over an iterator function.
+		"cases/written.Literals$3":          "cases/written.Literals",
+		"cases/edges.GenericLiteral[int]$1": "cases/edges.GenericLiteral[int]",
+		"(cases/edges.T).M$bound":           "",
+	} {
+		if rec, ok := byID[id]; !ok || rec.Parent != want {
+			t.Errorf("%s: has a record: %v, written inside %q, want %q", id, ok, rec.Parent, want)
+		}
+	}
+}
+
+// A body the compiler makes says which declared function it stands for:
+// the source names that one, never the body.
+func TestRunSaysWhatACompilerMadeBodyStandsFor(t *testing.T) {
+	_, byID := cases(t)
+	for id, want := range map[string]string{
+		"(*cases/written.T).Value":               "(cases/written.T).Value",
+		"(cases/written.Embeds).Value":           "(cases/written.T).Value",
+		"(*cases/written.Embeds).Value":          "(cases/written.T).Value",
+		"(cases/written.EmbedsPointer).Pointer":  "(*cases/written.T).Pointer",
+		"(*cases/written.EmbedsPointer).Pointer": "(*cases/written.T).Pointer",
+		"cases/edges.Generic[int]":               "cases/edges.Generic",
+		"(*cases/generic.Box[int]).Put":          "(*cases/generic.Box[T]).Put",
+		"(cases/edges.T).M$bound":                "(cases/edges.T).M",
+		// Through the method of the instance to the method as declared.
+		"(*cases/generic.Box[int]).Put$bound":        "(*cases/generic.Box[T]).Put",
+		"(cases/edges.T).M$thunk":                    "(cases/edges.T).M",
+		"(cases/edges.Doer).Do$bound":                "(cases/edges.Doer).Do",
+		"(cases/written.Getter[string]).Fetch$bound": "(cases/written.Getter[X]).Fetch",
+		"cases/written.Methods":                      "",
+		"cases/written.Literals$1":                   "",
+	} {
+		if rec, ok := byID[id]; !ok || rec.StandsFor != want {
+			t.Errorf("%s: has a record: %v, stands for %q, want %q", id, ok, rec.StandsFor, want)
+		}
+	}
+}
+
+// The facts list every function the loaded packages declare, used or not,
+// so that a rule can name one that nothing uses and a name that stands for
+// nothing is still found out.
+func TestRunListsTheDeclaredFunctions(t *testing.T) {
+	facts, byID := cases(t)
+	if !slices.IsSorted(facts.Declared) || len(slices.Compact(slices.Clone(facts.Declared))) != len(facts.Declared) {
+		t.Error("the declared functions are not in order, each once")
+	}
+	for _, id := range []string{
+		"os.Getenv", "(*os.File).Close", "(io.Writer).Write", "(*sync/atomic.Pointer[T]).Load", "(*sync/atomic.Value).Load",
+		"cases/mw.CaptureBody", "cases/nobody.Idle", "(cases/written.T).Value", "(*cases/written.T).Pointer",
+		"cases/edges.target", "(cases/edges.impl).Do",
+		"cases/edges.Generic", "(*cases/generic.Box[T]).Unused", "(cases/written.Getter[X]).Fetch", "(cases/written.Lister[X]).List",
+	} {
+		if _, found := slices.BinarySearch(facts.Declared, id); !found {
+			t.Errorf("%s is not listed as declared", id)
+		}
+	}
+	for _, id := range []string{
+		// A dependency lists what it exports: no source of another package
+		// names the rest.
+		"os.hostname", "(*os.File).checkValid",
+		"os.Getenvv", "(*cases/written.T).Value", "(cases/written.Embeds).Value", "cases/edges.Generic[int]", "(cases/written.Getter[int]).Fetch",
+		"cases/written.Literals$1", "(cases/edges.T).M$bound", "cases/written.init",
+	} {
+		if _, found := slices.BinarySearch(facts.Declared, id); found {
+			t.Errorf("%s is listed as declared", id)
+		}
+	}
+	// Every function that a package declares by a name is one; an
+	// initializer and a function without a name are not.
+	for id, rec := range byID {
+		if _, found := slices.BinarySearch(facts.Declared, id); !found && rec.Pkg != "" && rec.Parent == "" && !strings.HasSuffix(id, ".init") && !strings.Contains(id, ".init#") && !strings.HasSuffix(id, "._") {
+			t.Errorf("%s has a record of package %s and is not listed as declared", id, rec.Pkg)
+		}
+	}
+}
+
+// A record counts what a search through written code does not follow.
+func TestRunCountsReflectiveCalls(t *testing.T) {
+	_, byID := cases(t)
+	rec := byID["cases/written.Unfollowed"]
+	if rec.Dynamic != 2 || rec.Reflective != 1 || len(rec.Unresolved) != 3 {
+		t.Errorf("Unfollowed: %d dynamic calls, %d reflective calls, unresolved %+v; want 2, 1, and the call through a function value, the use of a function without a body and the reflective call", rec.Dynamic, rec.Reflective, rec.Unresolved)
+	}
+	if rec := byID["cases/written.Methods"]; rec.Reflective != 0 {
+		t.Errorf("Methods: %d reflective calls, want 0", rec.Reflective)
+	}
+}
+
+// One place in the source is one use of each function it names: no record
+// holds the same use twice at one position, so that one exception excuses
+// what one place writes.
+func TestRunRecordsNoUseTwiceAtOnePosition(t *testing.T) {
+	for _, dir := range []string{"testdata/cases", "testdata/app", "testdata/dep/user"} {
+		facts, err := Run(dir, nil, []string{"./..."})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, f := range facts.Functions {
+			seen := map[Use]bool{}
+			for _, u := range f.Uses {
+				// A use without a position is at no place: each conversion
+				// nobody wrote, each reference nobody spelled out is one.
+				if u.At == "" {
+					continue
+				}
+				if seen[u] {
+					t.Errorf("%s: %s holds the use %+v twice", dir, f.ID, u)
+				}
+				seen[u] = true
+			}
+		}
+	}
+}
+
+// A function without a record that the compiler makes says which declared
+// function it stands for: the instance of a dependency's generic function,
+// and the method of an instance of its generic type.
+func TestRunSaysWhatAnUnrecordedFunctionStandsFor(t *testing.T) {
+	standsFor := map[string]string{}
+	for _, dir := range []string{"testdata/cases", "testdata/dep/user"} {
+		facts, err := Run(dir, nil, []string{"./..."})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, fn := range facts.Unrecorded {
+			standsFor[fn.ID] = fn.StandsFor
+		}
+	}
+	for id, want := range map[string]string{
+		"deplib/d.Show[depuser/use.Q]":           "deplib/d.Show",
+		"(deplib/d.Box[depuser/use.Q]).String":   "(deplib/d.Box[T]).String",
+		"(*sync/atomic.Pointer[int]).Load":       "(*sync/atomic.Pointer[T]).Load",
+		"deplib/d.Show":                          "",
+		"deplib/d.Plain":                         "",
+		"(*sync/atomic.Pointer[T]).Load":         "",
+		"(cases/written.Getter[int]).Fetch":      "",
+		"cases/nobody.capture":                   "",
+		"(cases/written.Closer).CloseWritten":    "",
+		"(cases/written.Getter[X]).Fetch":        "",
+		"(cases/written.Runner).RunWritten":      "",
+		"(cases/written.Lister[X]).List":         "-",
+		"(cases/written.CloseRunner).RunWritten": "-",
+	} {
+		got, listed := standsFor[id]
+		if !listed {
+			got = "-"
+		}
+		if got != want {
+			t.Errorf("%s: listed as unrecorded: %v, stands for %q; want %q (- for not listed)", id, listed, got, want)
+		}
+	}
+}
+
+// An interface has the methods of the interfaces it embeds, and a use
+// through it names the method of the interface that declares it. The facts
+// say which that is, so that a rule that names the method through the
+// embedding interface can be told what to name.
+func TestRunListsTheMethodsInterfacesEmbed(t *testing.T) {
+	facts, byID := cases(t)
+	if !slices.IsSortedFunc(facts.Embedded, func(a, b Embedded) int { return strings.Compare(a.ID, b.ID) }) {
+		t.Error("the embedded methods are not in the order of their ids")
+	}
+	declaredAs := map[string]string{}
+	for _, m := range facts.Embedded {
+		if _, twice := declaredAs[m.ID]; twice {
+			t.Errorf("%s is listed twice", m.ID)
+		}
+		if _, found := slices.BinarySearch(facts.Declared, m.ID); found {
+			t.Errorf("%s is listed as declared and as embedded", m.ID)
+		}
+		// No package declares error, whose method is known once it is used.
+		if _, found := slices.BinarySearch(facts.Declared, m.StandsFor); !found && m.StandsFor != "(error).Error" {
+			t.Errorf("%s stands for %s, which is not declared", m.ID, m.StandsFor)
+		}
+		declaredAs[m.ID] = m.StandsFor
+	}
+	for id, want := range map[string]string{
+		"(cases/written.CloseRunner).CloseWritten": "(cases/written.Closer).CloseWritten",
+		"(cases/written.CloseRunner).RunWritten":   "(cases/written.Runner).RunWritten",
+		"(cases/written.GetLister[Z]).Fetch":       "(cases/written.Getter[X]).Fetch",
+		"(cases/written.GetLister[Z]).List":        "(cases/written.Lister[X]).List",
+		"(io.ReadWriter).Read":                     "(io.Reader).Read",
+		// An interface declares the others itself.
+		"(cases/written.Closer).CloseWritten": "",
+		"(cases/written.Getter[X]).Fetch":     "",
+		"(io.Reader).Read":                    "",
+	} {
+		if got := declaredAs[id]; got != want {
+			t.Errorf("%s: stands for %q, want %q", id, got, want)
+		}
+	}
+	const at = "written/written.go:"
+	for _, want := range []Use{
+		{"(cases/written.Closer).CloseWritten", at + "163:16", "call", "interface"},
+		{"(cases/written.Getter[X]).Fetch", at + "164:9", "call", "interface"},
+		{"(cases/written.Getter[int]).Fetch", at + "164:9", "call", "interface"},
+	} {
+		if !hasUse(byID["cases/written.Closes"], want) {
+			t.Errorf("Closes: missing use %+v\ngot: %+v", want, byID["cases/written.Closes"].Uses)
+		}
+	}
+}
+
+// A use written at package level is read from the source of the package,
+// not from the instructions of its initializer: it is one use, in the
+// record of the package initializer, which is in the scope of the package
+// and of no function that is declared.
+func TestRunWritesPackageLevelUsesInThePackageInitializer(t *testing.T) {
+	_, byID := cases(t)
+	want := Use{"cases/mw.CaptureBody", "written/written.go:169:12", "ref", "static"}
+	for id, rec := range byID {
+		n := 0
+		for _, u := range rec.Uses {
+			if u.At == want.At {
+				n++
+				if id != "cases/written.init" || u != want {
+					t.Errorf("%s holds the use %+v, want only cases/written.init to hold %+v", id, u, want)
+				}
+			}
+		}
+		if id == "cases/written.init" && (n != 1 || rec.Pkg != "cases/written" || rec.Parent != "") {
+			t.Errorf("cases/written.init holds the use %d times, in package %q, inside %q; want once, in cases/written, inside no function", n, rec.Pkg, rec.Parent)
+		}
+	}
+}
+
+// Bodies that share an id share a record. What each of them counts is
+// counted once, as the body with the most of it does: the instances are
+// the same code, and their calls are at the same places.
+func TestRunCountsTheCallsOfBodiesThatShareARecordOnce(t *testing.T) {
+	_, byID := cases(t)
+	rec, ok := byID["cases/written.callEach[cases/written.local]"]
+	want := []Unresolved{{At: "written/written.go:173:52", Reason: "reflective call"}}
+	if !ok || rec.Reflective != 1 || !reflect.DeepEqual(rec.Unresolved, want) {
+		t.Errorf("callEach[local]: has a record: %v, %d reflective calls, unresolved %+v; want 1 and %+v", ok, rec.Reflective, rec.Unresolved, want)
+	}
+	for _, id := range []string{"cases/written.ReflectsFirst", "cases/written.ReflectsSecond"} {
+		if got := usesOf(byID[id], "cases/written.callEach[cases/written.local]"); len(got) != 1 {
+			t.Errorf("%s uses the instance at %q, want once", id, got)
+		}
+	}
+	// The same goes for the calls through an interface of the two
+	// instances of each: one of them makes none.
+	if rec := byID["cases/edges.each[cases/edges.local]"]; rec.Dynamic != 1 {
+		t.Errorf("each[local]: %d dynamic calls, want 1", rec.Dynamic)
 	}
 }

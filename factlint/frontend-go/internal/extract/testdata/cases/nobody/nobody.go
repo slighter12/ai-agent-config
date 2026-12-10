@@ -47,3 +47,6 @@ func LocalStill() string {
 	type local struct{ still }
 	return Print(local{})
 }
+
+// Idle has no body, and nothing uses it.
+func Idle()

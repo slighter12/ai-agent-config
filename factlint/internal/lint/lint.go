@@ -17,7 +17,25 @@ import (
 	"time"
 )
 
-const format = 1
+// The facts are of format 3; rules and baselines are still of format 1.
+const (
+	format      = 1
+	factsFormat = 3
+)
+
+// vias are the kinds of use the facts tell apart. The source writes two of
+// them: a call of, or a reference to, a function it names (static), and
+// the same of the method of an interface (interface). The front-end makes
+// the others: the methods an interface call may run (impl), the methods a
+// value carries into an interface (convert), the functions a call through a
+// function value may run (funcvalue), the package initializer (init), and
+// the instances of a generic function (instance).
+var vias = []string{"static", "interface", "impl", "convert", "funcvalue", "init", "instance"}
+
+// written reports whether the source of the using function writes u.
+func written(u use) bool {
+	return u.Via == "static" || u.Via == "interface"
+}
 
 // Options selects the inputs of one run.
 type Options struct {
@@ -45,17 +63,47 @@ type facts struct {
 	// Unrecorded are the functions that uses name and no record describes,
 	// each with the package it belongs to.
 	Unrecorded []unrecorded `json:"unrecorded"`
-	Allows     []allow      `json:"allows"`
+	// Declared are the functions that the analyzed packages and the
+	// packages they can import declare, used or not: a rule may name one
+	// that nothing uses.
+	Declared []string `json:"declared"`
+	// Embedded are the methods that interfaces have from the interfaces
+	// they embed, each with the method as declared, which a use names.
+	Embedded []embedded `json:"embedded"`
+	Allows   []allow    `json:"allows"`
+}
+
+type embedded struct {
+	ID        string `json:"id"`
+	StandsFor string `json:"stands_for"`
 }
 
 type unrecorded struct {
 	ID  string `json:"id"`
 	Pkg string `json:"pkg"`
+	// StandsFor is the generic function that an instance without a record
+	// stands for.
+	StandsFor string `json:"stands_for"`
 }
 
 type function struct {
-	ID         string       `json:"id"`
-	At         string       `json:"at"`
+	ID string `json:"id"`
+	// Pkg is the package whose source writes the body. A body the compiler
+	// makes, such as a wrapper or an instance of a generic function, has
+	// none.
+	Pkg string `json:"pkg"`
+	// Parent is the function between whose braces the source writes this
+	// one: that around a function literal.
+	Parent string `json:"parent"`
+	// StandsFor is the declared function that a body the compiler makes
+	// stands for, when there is one.
+	StandsFor string `json:"stands_for"`
+	At        string `json:"at"`
+	// Dynamic counts the calls in the body through an interface or a
+	// function value: those whose callee the type checker does not know.
+	Dynamic int `json:"dynamic_calls"`
+	// Reflective counts the calls in the body that reflection makes.
+	Reflective int          `json:"reflective_calls"`
 	Uses       []use        `json:"uses"`
 	Unresolved []unresolved `json:"unresolved"`
 }
@@ -91,9 +139,15 @@ type rulesFile struct {
 }
 
 type rule struct {
-	ID       string `json:"id"`
-	Kind     string `json:"kind"`
-	Entry    string `json:"entry"`
+	ID   string `json:"id"`
+	Kind string `json:"kind"`
+	// Entry is where a forbid-reach or forbid-static-reach rule starts.
+	Entry string `json:"entry"`
+	// Package or Function is the scope of a forbid-use rule: a package by
+	// its import path, with /... for the packages below it too, or one
+	// function by its id.
+	Package  string `json:"package"`
+	Function string `json:"function"`
 	Target   string `json:"target"`
 	Message  string `json:"message"`
 	Evidence string `json:"evidence"`
@@ -133,12 +187,15 @@ const (
 
 // Run checks the facts and returns the process exit code: 0 clean, 1 findings,
 // 2 when an input is missing, malformed, or refers to something the facts do
-// not contain.
+// not contain. Findings go to stdout; errors and notes go to stderr.
 func Run(opts Options, stdout, stderr io.Writer) int {
-	findings, err := check(opts)
+	findings, notes, err := check(opts)
 	if err != nil {
 		fmt.Fprintf(stderr, "factlint: %v\n", err)
 		return 2
+	}
+	for _, n := range notes {
+		fmt.Fprintf(stderr, "factlint: note: %s\n", n)
 	}
 	for _, f := range findings {
 		fmt.Fprintln(stdout, f.text)
@@ -149,46 +206,53 @@ func Run(opts Options, stdout, stderr io.Writer) int {
 	return 0
 }
 
-func check(opts Options) ([]finding, error) {
+// check returns the findings and, for each rule that cannot see everything
+// it would have to, a note that says how much it did not see.
+func check(opts Options) (findings []finding, notes []string, err error) {
 	var fc facts
 	if err := load(opts.FactsPath, &fc); err != nil {
-		return nil, fmt.Errorf("facts: %w", err)
+		return nil, nil, fmt.Errorf("facts: %w", err)
 	}
 	var rf rulesFile
 	if err := load(opts.RulesPath, &rf); err != nil {
-		return nil, fmt.Errorf("rules: %w", err)
+		return nil, nil, fmt.Errorf("rules: %w", err)
 	}
-	if fc.Format != format || rf.Format != format {
-		return nil, fmt.Errorf("unsupported format: facts %d, rules %d, want %d", fc.Format, rf.Format, format)
+	if fc.Format != factsFormat || rf.Format != format {
+		return nil, nil, fmt.Errorf("unsupported format: facts %d (want %d), rules %d (want %d)", fc.Format, factsFormat, rf.Format, format)
 	}
 	var base baseline
 	baseExists := true
 	if err := load(opts.BaselinePath, &base); errors.Is(err, fs.ErrNotExist) {
 		baseExists = false
 	} else if err != nil {
-		return nil, fmt.Errorf("baseline: %w", err)
+		return nil, nil, fmt.Errorf("baseline: %w", err)
 	} else if base.Format != format {
-		return nil, fmt.Errorf("baseline: unsupported format %d", base.Format)
+		return nil, nil, fmt.Errorf("baseline: unsupported format %d", base.Format)
 	}
 
 	// The front-end counts its records before it writes them, so a writer
 	// that loses or repeats one is found out here.
 	if fc.FunctionCount == nil {
-		return nil, errors.New("facts: function_count is missing")
+		return nil, nil, errors.New("facts: function_count is missing")
 	}
 	if len(fc.Functions) != *fc.FunctionCount {
-		return nil, fmt.Errorf("facts: %d function records, but the front-end counted %d", len(fc.Functions), *fc.FunctionCount)
+		return nil, nil, fmt.Errorf("facts: %d function records, but the front-end counted %d", len(fc.Functions), *fc.FunctionCount)
 	}
 	byID := map[string]*function{}
 	known := map[string]bool{}
 	for i := range fc.Functions {
 		f := &fc.Functions[i]
 		if byID[f.ID] != nil {
-			return nil, fmt.Errorf("facts: duplicate function %q", f.ID)
+			return nil, nil, fmt.Errorf("facts: duplicate function %q", f.ID)
 		}
 		byID[f.ID] = f
 		known[f.ID] = true
 		for _, u := range f.Uses {
+			// A kind of use that is not known would pass for one the
+			// source does not write.
+			if !slices.Contains(vias, u.Via) {
+				return nil, nil, fmt.Errorf("facts: %s uses %q via %q, which is no kind of use factlint knows", f.ID, u.Target, u.Via)
+			}
 			known[u.Target] = true
 		}
 	}
@@ -200,34 +264,51 @@ func check(opts Options) ([]finding, error) {
 	// Facts that name no analyzed package would let every lost record pass
 	// for a function of a dependency.
 	if len(fc.Packages) == 0 {
-		return nil, errors.New("facts: packages is missing or empty")
+		return nil, nil, errors.New("facts: packages is missing or empty")
 	}
 	analyzed := map[string]bool{}
 	for _, p := range fc.Packages {
 		analyzed[p] = true
 	}
+	for _, id := range fc.Declared {
+		known[id] = true
+	}
 	pkgOf := map[string]string{}
+	instanceOf := map[string]string{}
 	for _, n := range fc.Unrecorded {
 		if _, listed := pkgOf[n.ID]; listed {
-			return nil, fmt.Errorf("facts: %q is listed as unrecorded twice", n.ID)
+			return nil, nil, fmt.Errorf("facts: %q is listed as unrecorded twice", n.ID)
 		}
 		if byID[n.ID] != nil {
-			return nil, fmt.Errorf("facts: %q has a record and is listed as unrecorded", n.ID)
+			return nil, nil, fmt.Errorf("facts: %q has a record and is listed as unrecorded", n.ID)
 		}
 		pkgOf[n.ID] = n.Pkg
+		if n.StandsFor != "" {
+			instanceOf[n.ID] = n.StandsFor
+		}
 	}
 	for i := range fc.Functions {
 		f := &fc.Functions[i]
+		// A function scope holds what is written inside the function, so
+		// the way out of every function must end at one that has a record.
+		for g, steps := f, 0; g.Parent != ""; g, steps = byID[g.Parent], steps+1 {
+			if byID[g.Parent] == nil {
+				return nil, nil, fmt.Errorf("facts: %s is written inside %q, which has no record", g.ID, g.Parent)
+			}
+			if steps == len(fc.Functions) {
+				return nil, nil, fmt.Errorf("facts: %s is written inside itself", f.ID)
+			}
+		}
 		for _, u := range f.Uses {
 			if byID[u.Target] != nil {
 				continue
 			}
 			pkg, listed := pkgOf[u.Target]
 			if !listed {
-				return nil, fmt.Errorf("facts: %s uses %q, which has no record and is not listed as unrecorded; the front-end left it out", f.ID, u.Target)
+				return nil, nil, fmt.Errorf("facts: %s uses %q, which has no record and is not listed as unrecorded; the front-end left it out", f.ID, u.Target)
 			}
 			if analyzed[pkg] && !slices.ContainsFunc(f.Unresolved, func(n unresolved) bool { return n.Target == u.Target && n.At == u.At }) {
-				return nil, fmt.Errorf("facts: %s uses %q of the analyzed package %q, which has no record and is not unresolved there; the front-end left it out", f.ID, u.Target, pkg)
+				return nil, nil, fmt.Errorf("facts: %s uses %q of the analyzed package %q, which has no record and is not unresolved there; the front-end left it out", f.ID, u.Target, pkg)
 			}
 		}
 	}
@@ -236,25 +317,95 @@ func check(opts Options) ([]finding, error) {
 	var violations, unresolvedSites []site
 	for _, r := range rf.Rules {
 		if r.ID == "" || r.Message == "" || r.Evidence == "" {
-			return nil, fmt.Errorf("rule %q: id, message, and evidence are required", r.ID)
+			return nil, nil, fmt.Errorf("rule %q: id, message, and evidence are required", r.ID)
 		}
 		if ruleIDs[r.ID] {
-			return nil, fmt.Errorf("rule %q: duplicate id", r.ID)
+			return nil, nil, fmt.Errorf("rule %q: duplicate id", r.ID)
 		}
 		ruleIDs[r.ID] = true
-		if r.Kind != "forbid-reach" {
-			return nil, fmt.Errorf("rule %q: unknown kind %q", r.ID, r.Kind)
+		if !slices.Contains([]string{"forbid-use", "forbid-static-reach", "forbid-reach"}, r.Kind) {
+			return nil, nil, fmt.Errorf("rule %q: unknown kind %q", r.ID, r.Kind)
+		}
+		if r.Kind == "forbid-use" && (r.Target == "" || r.Entry != "" || (r.Package == "") == (r.Function == "")) {
+			return nil, nil, fmt.Errorf("rule %q: forbid-use takes a target and either a package or a function, and no entry", r.ID)
+		}
+		if r.Kind != "forbid-use" && (r.Target == "" || r.Entry == "" || r.Package != "" || r.Function != "") {
+			return nil, nil, fmt.Errorf("rule %q: %s takes an entry and a target, and no package or function", r.ID, r.Kind)
 		}
 		if fc.Frontend.Precision != "typed" {
-			return nil, fmt.Errorf("rule %q: forbid-reach needs typed facts, but the %s front-end reports %q", r.ID, fc.Frontend.Language, fc.Frontend.Precision)
-		}
-		if byID[r.Entry] == nil {
-			return nil, fmt.Errorf("rule %q: entry %q is not in the facts; if it was renamed or removed, update the rule", r.ID, r.Entry)
+			return nil, nil, fmt.Errorf("rule %q: %s needs typed facts, but the %s front-end reports %q", r.ID, r.Kind, fc.Frontend.Language, fc.Frontend.Precision)
 		}
 		if !known[r.Target] {
-			return nil, fmt.Errorf("rule %q: target %q is not in the facts; if it was renamed or removed, update the rule", r.ID, r.Target)
+			// No use names a method through an interface that only has it
+			// from one it embeds.
+			for _, m := range fc.Embedded {
+				if m.ID == r.Target {
+					return nil, nil, fmt.Errorf("rule %q: target %q is the method of an interface that has it from an interface it embeds; a use names the method where it is declared, so the rule could never fail; name %q", r.ID, r.Target, m.StandsFor)
+				}
+			}
+			return nil, nil, fmt.Errorf("rule %q: target %q is not in the facts; if it was renamed or removed, update the rule", r.ID, r.Target)
 		}
 
+		// The kinds that keep to what the source writes can never find a use
+		// of a function that no source names: the compiler makes it, and
+		// the source names the declared function it stands for. An instance
+		// of a generic function of a dependency is made without a record.
+		made, standsFor := instanceOf[r.Target] != "", instanceOf[r.Target]
+		if rec := byID[r.Target]; rec != nil {
+			made, standsFor = rec.Pkg == "", rec.StandsFor
+		}
+		if r.Kind != "forbid-reach" && made {
+			name := "the declared function it stands for"
+			if standsFor != "" {
+				name = strconv.Quote(standsFor) + ", which it stands for"
+			}
+			return nil, nil, fmt.Errorf("rule %q: target %q is a function the compiler makes, which no source names, so the rule could never fail; name %s", r.ID, r.Target, name)
+		}
+
+		if r.Kind == "forbid-use" {
+			// The scope is a function by its id with the functions written
+			// inside it, or the functions whose source a package writes, or
+			// that package and those below it.
+			what, scope := "function", r.Function
+			if r.Function == "" {
+				what, scope = "package", r.Package
+			}
+			parent, subtree := strings.CutSuffix(r.Package, "/...")
+			matched := false
+			for i := range fc.Functions {
+				f := &fc.Functions[i]
+				inScope := false
+				for g := f; g != nil && !inScope && r.Function != ""; g = byID[g.Parent] {
+					inScope = g.ID == r.Function
+				}
+				if r.Function == "" {
+					inScope = f.Pkg != "" && (f.Pkg == r.Package || subtree && (f.Pkg == parent || strings.HasPrefix(f.Pkg, parent+"/")))
+				}
+				if !inScope {
+					continue
+				}
+				matched = true
+				for _, u := range f.Uses {
+					if u.Target == r.Target && written(u) {
+						violations = append(violations, site{r.ID, f.ID, u.Target, u.At,
+							fmt.Sprintf("%s: %s: %s [%s -> %s]", where(u.At, f), r.ID, r.Message, f.ID, u.Target)})
+					}
+				}
+			}
+			if !matched {
+				return nil, nil, fmt.Errorf("rule %q: %s %q matches no function in the facts; if it was renamed or removed, update the rule", r.ID, what, scope)
+			}
+			continue
+		}
+
+		if byID[r.Entry] == nil {
+			return nil, nil, fmt.Errorf("rule %q: entry %q is not in the facts; if it was renamed or removed, update the rule", r.ID, r.Entry)
+		}
+		// forbid-reach follows every use. forbid-static-reach follows only
+		// what the source writes and the instances of a generic function,
+		// and counts the calls it stops at instead of following a guess.
+		static := r.Kind == "forbid-static-reach"
+		stopped, bodiless, reflective := 0, 0, 0
 		parent := map[string]string{r.Entry: ""}
 		queue := []string{r.Entry}
 		for len(queue) > 0 {
@@ -266,6 +417,9 @@ func check(opts Options) ([]finding, error) {
 				path = append([]string{p}, path...)
 			}
 			for _, u := range f.Uses {
+				if static && !written(u) && u.Via != "instance" {
+					continue
+				}
 				if u.Target == r.Target {
 					violations = append(violations, site{r.ID, id, u.Target, u.At,
 						fmt.Sprintf("%s: %s: %s [%s -> %s]", where(u.At, f), r.ID, r.Message, strings.Join(path, " -> "), u.Target)})
@@ -275,10 +429,29 @@ func check(opts Options) ([]finding, error) {
 					queue = append(queue, u.Target)
 				}
 			}
+			if static {
+				// The instances of a generic function make its calls, each
+				// with the type arguments that say what they run, and the
+				// search goes through all of them.
+				if slices.ContainsFunc(f.Uses, func(u use) bool { return u.Via == "instance" }) {
+					continue
+				}
+				stopped += f.Dynamic
+				reflective += f.Reflective
+				for _, u := range f.Unresolved {
+					if u.Target != "" {
+						bodiless++
+					}
+				}
+				continue
+			}
 			for _, u := range f.Unresolved {
 				unresolvedSites = append(unresolvedSites, site{r.ID, id, "", u.At,
 					fmt.Sprintf("%s: %s: cannot tell what is called here (%s), so the rule cannot be proven [%s]", where(u.At, f), r.ID, u.Reason, strings.Join(path, " -> "))})
 			}
+		}
+		if static {
+			notes = append(notes, fmt.Sprintf("%s: searched %d function(s) from %s and did not follow %d call(s) through an interface or a function value, %d use(s) of a function without a Go body, and %d reflective call(s); what those run is not checked", r.ID, len(parent), r.Entry, stopped, bodiless, reflective))
 		}
 	}
 
@@ -286,7 +459,6 @@ func check(opts Options) ([]finding, error) {
 	// count says, the first ones in the order of the facts; the rest stay
 	// findings. A violation without a position is on no line, so no
 	// exception excuses it.
-	var findings []finding
 	room := make([]int, len(fc.Allows))
 	for i, a := range fc.Allows {
 		if allowProblem(a, ruleIDs, opts.Today) == "" {
@@ -334,10 +506,10 @@ func check(opts Options) ([]finding, error) {
 	if opts.WriteBaseline {
 		out, err := json.MarshalIndent(next, "", "  ")
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if err := os.WriteFile(opts.BaselinePath, append(out, '\n'), 0o644); err != nil {
-			return nil, fmt.Errorf("baseline: %w", err)
+			return nil, nil, fmt.Errorf("baseline: %w", err)
 		}
 		// The write records everything when it creates the file and locks in
 		// improvements when it updates one; growth past an existing baseline
@@ -352,7 +524,7 @@ func check(opts Options) ([]finding, error) {
 	}
 	findings = append(findings, ratcheted...)
 	sort.Slice(findings, func(i, j int) bool { return findings[i].text < findings[j].text })
-	return findings, nil
+	return findings, notes, nil
 }
 
 // ratchet compares current sites with the baseline. Counts above the baseline
