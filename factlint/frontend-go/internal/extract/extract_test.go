@@ -11,7 +11,7 @@ import (
 )
 
 func TestRunExtractsUses(t *testing.T) {
-	facts, err := Run("testdata/app", nil, []string{"./cmd/..."})
+	facts, err := Run("testdata/app", nil, []string{"./cmd/..."}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,7 +83,7 @@ func TestRunExtractsUses(t *testing.T) {
 func TestRunLeavesOutCodeTheProgramDoesNotLink(t *testing.T) {
 	saveTargets := func(patterns ...string) (targets []string, mockBodies int) {
 		t.Helper()
-		facts, err := Run("testdata/app", nil, patterns)
+		facts, err := Run("testdata/app", nil, patterns, true)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -119,7 +119,7 @@ func TestRunLeavesOutCodeTheProgramDoesNotLink(t *testing.T) {
 }
 
 func TestRunRejectsIllTypedCode(t *testing.T) {
-	_, err := Run("testdata/broken", nil, []string{"./..."})
+	_, err := Run("testdata/broken", nil, []string{"./..."}, true)
 	if err == nil || !strings.Contains(err.Error(), "load or type error") {
 		t.Fatalf("err = %v, want a load or type error", err)
 	}
@@ -128,7 +128,7 @@ func TestRunRejectsIllTypedCode(t *testing.T) {
 // cases loads the testdata/cases module and indexes its records by id.
 func cases(t *testing.T, tags ...string) (*Facts, map[string]Function) {
 	t.Helper()
-	facts, err := Run("testdata/cases", tags, []string{"./..."})
+	facts, err := Run("testdata/cases", tags, []string{"./..."}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -443,7 +443,7 @@ func TestRunGivesCompilerMadeBodiesTheirOwnID(t *testing.T) {
 func TestRunWritesTheSameFactsEveryTime(t *testing.T) {
 	var first []byte
 	for i := range 8 {
-		facts, err := Run("testdata/cases", []string{"prod"}, []string{"./..."})
+		facts, err := Run("testdata/cases", []string{"prod"}, []string{"./..."}, true)
 		if err != nil {
 			t.Fatalf("run %d: %v", i, err)
 		}
@@ -539,7 +539,7 @@ func TestRunReportsCallsToFunctionsWithoutBodyInAnotherPackage(t *testing.T) {
 
 // With the prod tag, tagged imports a package that nothing else imports.
 func TestRunFollowsImportsOfTaggedFiles(t *testing.T) {
-	facts, err := Run("testdata/cases", []string{"prod"}, []string{"./tagged"})
+	facts, err := Run("testdata/cases", []string{"prod"}, []string{"./tagged"}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -553,7 +553,7 @@ func TestRunFollowsImportsOfTaggedFiles(t *testing.T) {
 }
 
 func TestRunRejectsABuildConfigurationGoCannotRead(t *testing.T) {
-	_, err := Run("testdata/cases", []string{"'"}, []string{"./mw"})
+	_, err := Run("testdata/cases", []string{"'"}, []string{"./mw"}, true)
 	if err == nil || !strings.Contains(err.Error(), "build configuration") {
 		t.Fatalf("err = %v, want one about the build configuration", err)
 	}
@@ -629,7 +629,7 @@ func TestRunSaysWhatWasAnalyzed(t *testing.T) {
 // type argument counts as converted to an interface where the instance is
 // called or referenced.
 func TestRunReachesMethodsOfTypeArgumentsOfDependencies(t *testing.T) {
-	facts, err := Run("testdata/dep/user", nil, []string{"./..."})
+	facts, err := Run("testdata/dep/user", nil, []string{"./..."}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -687,7 +687,7 @@ func TestRunReachesMethodsOfTypeArgumentsOfDependencies(t *testing.T) {
 // implementation, its calls through function values to every function whose
 // value is taken.
 func TestRunLinksTheBodiesOnlyADependencyReaches(t *testing.T) {
-	facts, err := Run("testdata/dep/user", nil, []string{"./..."})
+	facts, err := Run("testdata/dep/user", nil, []string{"./..."}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -726,7 +726,7 @@ func TestRunLinksTheBodiesOnlyADependencyReaches(t *testing.T) {
 // methods the compiler makes for it: that of a pointer for a method of the
 // value, and that of a struct for a method of an embedded field.
 func TestRunLinksInterfaceCallsToTypesOnlyADependencyIsHanded(t *testing.T) {
-	facts, err := Run("testdata/dep/user", nil, []string{"./..."})
+	facts, err := Run("testdata/dep/user", nil, []string{"./..."}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -885,7 +885,7 @@ func TestRunTellsTheKindsOfUseApart(t *testing.T) {
 // A use of a function the compiler makes to stand for a method is a use of
 // that method where the source writes its name, in a generic body too.
 func TestRunRecordsUsesOfWrappersAsUsesOfTheMethod(t *testing.T) {
-	facts, err := Run("testdata/app", nil, []string{"./cmd/..."})
+	facts, err := Run("testdata/app", nil, []string{"./cmd/..."}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1190,7 +1190,7 @@ func TestRunCountsReflectiveCalls(t *testing.T) {
 // what one place writes.
 func TestRunRecordsNoUseTwiceAtOnePosition(t *testing.T) {
 	for _, dir := range []string{"testdata/cases", "testdata/app", "testdata/dep/user"} {
-		facts, err := Run(dir, nil, []string{"./..."})
+		facts, err := Run(dir, nil, []string{"./..."}, true)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1217,7 +1217,7 @@ func TestRunRecordsNoUseTwiceAtOnePosition(t *testing.T) {
 func TestRunSaysWhatAnUnrecordedFunctionStandsFor(t *testing.T) {
 	standsFor := map[string]string{}
 	for _, dir := range []string{"testdata/cases", "testdata/dep/user"} {
-		facts, err := Run(dir, nil, []string{"./..."})
+		facts, err := Run(dir, nil, []string{"./..."}, true)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1381,7 +1381,7 @@ func TestRunNamesTheMethodsOfUnnamedInterfacesByTheInterface(t *testing.T) {
 	}
 	// No name is left that does not say which interface it means.
 	for _, dir := range []string{"testdata/cases", "testdata/app", "testdata/dep/user"} {
-		facts, err := Run(dir, nil, []string{"./..."})
+		facts, err := Run(dir, nil, []string{"./..."}, true)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1412,7 +1412,7 @@ func TestRunNamesTheMethodsOfUnnamedInterfacesByTheInterface(t *testing.T) {
 	}
 	// A dependency's interface that embeds one without a name says so the
 	// same way, and the name it points to is one a rule may use.
-	dep, err := Run("testdata/dep/user", nil, []string{"./..."})
+	dep, err := Run("testdata/dep/user", nil, []string{"./..."}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1429,7 +1429,7 @@ func TestRunNamesTheMethodsOfUnnamedInterfacesByTheInterface(t *testing.T) {
 // is an error is no call through the interface.
 func TestRunDeclaresTheMethodOfTheBuiltinError(t *testing.T) {
 	for _, dir := range []string{"testdata/cases", "testdata/app"} {
-		facts, err := Run(dir, nil, []string{"./..."})
+		facts, err := Run(dir, nil, []string{"./..."}, true)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1806,7 +1806,7 @@ func TestRunListsTheMethodsNamedThroughAnAlias(t *testing.T) {
 	}
 	// A dependency lists the names it exports, and an alias for an
 	// interface the methods of the interface.
-	dep, err := Run("testdata/dep/user", nil, []string{"./..."})
+	dep, err := Run("testdata/dep/user", nil, []string{"./..."}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1867,6 +1867,82 @@ func TestRunWritesAnInterfaceWithoutANameByItsParts(t *testing.T) {
 	} {
 		if len(usesOf(byID[id], want)) != 1 {
 			t.Errorf("%s: want one use of %s\ngot: %q", id, want, targets(byID[id]))
+		}
+	}
+}
+
+// Without derived, the facts hold none of the uses the front-end derives
+// (impl, convert, funcvalue, init), nor the unresolved calls that only they
+// and forbid-reach need, and say so. Everything else is the same: the
+// records, what the source writes, the uses of the functions the compiler
+// makes and of the instances of a generic function, the counts, and the
+// lists a rule is checked against.
+func TestRunWritesDerivedUsesOnlyWhenAsked(t *testing.T) {
+	derivedVia := map[string]bool{"impl": true, "convert": true, "funcvalue": true, "init": true}
+	for _, dir := range []string{"testdata/cases", "testdata/app", "testdata/dep/user"} {
+		with, err := Run(dir, nil, []string{"./..."}, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		without, err := Run(dir, nil, []string{"./..."}, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !with.DerivedUses || without.DerivedUses {
+			t.Errorf("%s: derived_uses is %v with derived and %v without", dir, with.DerivedUses, without.DerivedUses)
+		}
+		derived := 0
+		for _, f := range with.Functions {
+			for _, u := range f.Uses {
+				if derivedVia[u.Via] {
+					derived++
+				}
+			}
+		}
+		if derived == 0 {
+			t.Errorf("%s: no derived use with derived", dir)
+		}
+		if len(with.Functions) != len(without.Functions) || with.FunctionCount != without.FunctionCount {
+			t.Fatalf("%s: %d records with derived, %d without", dir, len(with.Functions), len(without.Functions))
+		}
+		for i, w := range with.Functions {
+			got := without.Functions[i]
+			// The uses that remain, and the calls without a body that they
+			// name, are those of the facts with derived uses.
+			kept := Function{ID: w.ID, Pkg: w.Pkg, Parent: w.Parent, StandsFor: w.StandsFor, At: w.At, Dynamic: w.Dynamic, Reflective: w.Reflective, Uses: []Use{}, Unresolved: []Unresolved{}}
+			for _, u := range w.Uses {
+				if !derivedVia[u.Via] {
+					kept.Uses = append(kept.Uses, u)
+				}
+			}
+			for _, n := range w.Unresolved {
+				if n.Target != "" && slices.ContainsFunc(kept.Uses, func(u Use) bool { return u.Target == n.Target && u.At == n.At }) {
+					kept.Unresolved = append(kept.Unresolved, n)
+				}
+			}
+			if !reflect.DeepEqual(got, kept) {
+				t.Errorf("%s: without derived uses the record is\n%+v\nwant\n%+v", dir, got, kept)
+			}
+		}
+		if !reflect.DeepEqual(with.Packages, without.Packages) || !reflect.DeepEqual(with.Declared, without.Declared) || !reflect.DeepEqual(with.Embedded, without.Embedded) || !reflect.DeepEqual(with.Aliases, without.Aliases) || !reflect.DeepEqual(with.Allows, without.Allows) {
+			t.Errorf("%s: the lists differ with derived uses and without", dir)
+		}
+		// Every function a remaining use names is listed as it is with
+		// derived uses, and nothing else.
+		named := map[string]bool{}
+		for _, f := range without.Functions {
+			for _, u := range f.Uses {
+				named[u.Target] = true
+			}
+		}
+		want := []Unrecorded{}
+		for _, n := range with.Unrecorded {
+			if named[n.ID] {
+				want = append(want, n)
+			}
+		}
+		if !reflect.DeepEqual(without.Unrecorded, want) {
+			t.Errorf("%s: without derived uses the unrecorded functions are\n%+v\nwant\n%+v", dir, without.Unrecorded, want)
 		}
 	}
 }

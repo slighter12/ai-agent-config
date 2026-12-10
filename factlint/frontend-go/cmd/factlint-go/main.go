@@ -19,12 +19,13 @@ import (
 func main() {
 	dir := flag.String("dir", ".", "root directory of the Go module to analyze")
 	tags := flag.String("tags", "", "comma-separated build tags; one run analyzes one build configuration")
+	derived := flag.Bool("derived", false, "also write the uses the front-end derives (impl, convert, funcvalue, init), which forbid-reach needs")
 	flag.Parse()
 	patterns := flag.Args()
 	if len(patterns) == 0 {
 		patterns = []string{"./..."}
 	}
-	facts, err := extract.Run(*dir, strings.Split(*tags, ","), patterns)
+	facts, err := extract.Run(*dir, strings.Split(*tags, ","), patterns, *derived)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "factlint-go: %v\n", err)
 		os.Exit(2)

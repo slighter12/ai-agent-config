@@ -54,17 +54,24 @@ func TestCommandWritesTheFactsRunReturns(t *testing.T) {
 	bin := build(t, ".", ".")
 	for _, tt := range []struct {
 		dir, tags string
+		derived   bool
 		patterns  []string
 	}{
-		{"cases", "prod", []string{"./..."}},
-		{"app", "", []string{"./cmd/..."}},
-		{"dep/user", "", []string{"./..."}},
+		{"cases", "prod", true, []string{"./..."}},
+		{"app", "", true, []string{"./cmd/..."}},
+		{"dep/user", "", true, []string{"./..."}},
+		{"cases", "prod", false, []string{"./..."}},
+		{"dep/user", "", false, []string{"./..."}},
 	} {
-		want, err := extract.Run(testdata+tt.dir, strings.Split(tt.tags, ","), tt.patterns)
+		want, err := extract.Run(testdata+tt.dir, strings.Split(tt.tags, ","), tt.patterns, tt.derived)
 		if err != nil {
 			t.Fatal(err)
 		}
-		stdout, stderr, code := run(t, bin, append([]string{"-dir", testdata + tt.dir, "-tags", tt.tags}, tt.patterns...)...)
+		args := []string{"-dir", testdata + tt.dir, "-tags", tt.tags}
+		if tt.derived {
+			args = append(args, "-derived")
+		}
+		stdout, stderr, code := run(t, bin, append(args, tt.patterns...)...)
 		if code != 0 || stderr != "" {
 			t.Fatalf("%s: exit code %d, stderr %q", tt.dir, code, stderr)
 		}
@@ -352,7 +359,7 @@ func TestFactlintAcceptsTheFactsTheCommandWrites(t *testing.T) {
 			"spelled/one/one.go:53:5: rule: fix it [cases/spelled/one.Terms -> (interface{M(); ~int | string}).M]\n" +
 				"spelled/two/two.go:47:5: rule: fix it [cases/spelled/two.Terms -> (interface{M(); ~int | string}).M]\n", ""},
 		{"cases", use("package", "cases/spelled/...", "(interface{M(); string | ~int}).M"), 2, "",
-			`factlint: rule "rule": target "(interface{M(); string | ~int}).M" is not in the facts; if it was renamed or removed, update the rule; the names most like it in the facts: "(interface{M(); ~int | string}).M", "(interface{M(); ~int}).M", "(interface{M(); bool | ~int}).M"` + "\n"},
+			`factlint: rule "rule": target "(interface{M(); string | ~int}).M" is not in the facts as a function that the source names or that is declared; if it was renamed or removed, update the rule; the names most like it in the facts: "(interface{M(); ~int | string}).M", "(interface{M(); ~int}).M", "(interface{M(); bool | ~int}).M"` + "\n"},
 		// A method is named through the interface without a name that it is
 		// called through, and where another interface declares it.
 		{"cases", use("package", "cases/spelled/...", "(interface{Read([]uint8) (int, error); X()}).Read"), 1,
@@ -384,41 +391,85 @@ func TestFactlintAcceptsTheFactsTheCommandWrites(t *testing.T) {
 		// the way as well is counted in the instance.
 		{"cases", reach("forbid-static-reach", "cases/instwrap.Caller", capture), 0, "", note("cases/instwrap.Caller", 3, 1)},
 		{"cases", reach("forbid-static-reach", "cases/instwrap.CallerOfBoth", capture), 0, "", note("cases/instwrap.CallerOfBoth", 4, 1)},
+		// A method without a body that an instance both references and
+		// converts at no position is one use the search stops at, with
+		// derived uses and without.
+		{"cases", reach("forbid-static-reach", "cases/nobody.EntryStringer", capture), 0, "", note("cases/nobody.EntryStringer", 5, 1, 2)},
+		// A function that only a use the front-end derives names, such as
+		// the initializer of a dependency, is no target of the kinds that
+		// keep to what the source writes, with derived uses or without; it
+		// is one of forbid-reach.
+		{"cases", use("package", "cases/nobody", "fmt.init"), 2, "", `factlint: rule "rule": target "fmt.init" is not in the facts as a function that the source names or that is declared; `},
+		{"cases", reach("forbid-static-reach", "cases/nobody.EntryMethod", "fmt.init"), 2, "", `factlint: rule "rule": target "fmt.init" is not in the facts as a function that the source names or that is declared; `},
+		{"cases", reach("forbid-reach", "cases/nobody.EntryMethod", "fmt.init"), 1, "rule: fix it [cases/nobody.EntryMethod -> cases/nobody.init -> fmt.init]", ""},
 	} {
-		dir := t.TempDir()
-		facts, stderr, code := run(t, frontend, "-dir", testdata+tt.dir)
-		if code != 0 {
-			t.Fatalf("%s: factlint-go: exit code %d, stderr %q", tt.dir, code, stderr)
-		}
-		// The fixtures hold exceptions for rules of other tests. Each is a
-		// finding whatever the rule finds, and no row could be clean with
-		// them, so the rule is checked against the facts without them.
-		var doc extract.Facts
-		if err := json.Unmarshal([]byte(facts), &doc); err != nil {
-			t.Fatalf("%s: the output is not facts: %v", tt.dir, err)
-		}
-		doc.Allows = []extract.Allow{}
-		without, err := json.Marshal(doc)
-		if err != nil {
-			t.Fatal(err)
-		}
-		rule := map[string]string{"id": "rule", "message": "fix it", "evidence": "none: a test"}
-		for field, value := range tt.rule {
-			rule[field] = value
-		}
-		rules, err := json.Marshal(map[string]any{"format": 1, "rules": []map[string]string{rule}})
-		if err != nil {
-			t.Fatal(err)
-		}
-		for name, data := range map[string][]byte{"facts.json": without, "rules.json": rules} {
-			if err := os.WriteFile(filepath.Join(dir, name), data, 0o644); err != nil {
-				t.Fatal(err)
+		// forbid-reach follows the uses the front-end derives, and refuses
+		// facts without them; the other kinds find the same with them and
+		// without.
+		for _, derived := range []bool{false, true} {
+			stdout, stderr, code := factlintOn(t, frontend, factlint, tt.dir, derived, tt.rule)
+			if tt.rule["kind"] == "forbid-reach" && !derived {
+				if want := "factlint: rule \"rule\": forbid-reach follows the uses the front-end derives, and these facts hold none; write them with factlint-go -derived\n"; code != 2 || stdout != "" || stderr != want {
+					t.Errorf("%s, %v, without -derived: exit code %d, want 2\nstdout: %s\nstderr: %s\nwant:   %s", tt.dir, tt.rule, code, stdout, stderr, want)
+				}
+				continue
+			}
+			whole := tt.wantOut == "" || strings.HasSuffix(tt.wantOut, "\n")
+			if code != tt.wantCode || !strings.Contains(stdout, tt.wantOut) || whole && stdout != tt.wantOut || !strings.HasPrefix(stderr, tt.wantErr) || tt.wantErr == "" && stderr != "" {
+				t.Errorf("%s, %v, derived %v: exit code %d, want %d\nstdout: %s\nwant:   %s\nstderr: %s\nwant:   %s", tt.dir, tt.rule, derived, code, tt.wantCode, stdout, tt.wantOut, stderr, tt.wantErr)
 			}
 		}
-		stdout, stderr, code := run(t, factlint, "-facts", filepath.Join(dir, "facts.json"), "-rules", filepath.Join(dir, "rules.json"), "-baseline", filepath.Join(dir, "baseline.json"))
-		whole := tt.wantOut == "" || strings.HasSuffix(tt.wantOut, "\n")
-		if code != tt.wantCode || !strings.Contains(stdout, tt.wantOut) || whole && stdout != tt.wantOut || !strings.HasPrefix(stderr, tt.wantErr) || tt.wantErr == "" && stderr != "" {
-			t.Errorf("%s, %v: exit code %d, want %d\nstdout: %s\nwant:   %s\nstderr: %s\nwant:   %s", tt.dir, tt.rule, code, tt.wantCode, stdout, tt.wantOut, stderr, tt.wantErr)
+	}
+}
+
+// factsOf holds the facts the front-end wrote for a fixture, with -derived
+// or without, so that each is written once.
+var factsOf = map[string]string{}
+
+// factlintOn checks one rule against the facts of the fixture dir, written
+// with -derived or without, and returns what factlint wrote.
+func factlintOn(t *testing.T, frontend, factlint, fixture string, derived bool, fields map[string]string) (stdout, stderr string, code int) {
+	t.Helper()
+	key := fmt.Sprint(fixture, derived)
+	facts, ok := factsOf[key]
+	if !ok {
+		args := []string{"-dir", testdata + fixture}
+		if derived {
+			args = append(args, "-derived")
+		}
+		var stderr string
+		var code int
+		facts, stderr, code = run(t, frontend, args...)
+		if code != 0 {
+			t.Fatalf("%s: factlint-go: exit code %d, stderr %q", fixture, code, stderr)
+		}
+		factsOf[key] = facts
+	}
+	dir := t.TempDir()
+	// The fixtures hold exceptions for rules of other tests. Each is a
+	// finding whatever the rule finds, and no row could be clean with
+	// them, so the rule is checked against the facts without them.
+	var doc extract.Facts
+	if err := json.Unmarshal([]byte(facts), &doc); err != nil {
+		t.Fatalf("%s: the output is not facts: %v", fixture, err)
+	}
+	doc.Allows = []extract.Allow{}
+	without, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rule := map[string]string{"id": "rule", "message": "fix it", "evidence": "none: a test"}
+	for field, value := range fields {
+		rule[field] = value
+	}
+	rules, err := json.Marshal(map[string]any{"format": 1, "rules": []map[string]string{rule}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, data := range map[string][]byte{"facts.json": without, "rules.json": rules} {
+		if err := os.WriteFile(filepath.Join(dir, name), data, 0o644); err != nil {
+			t.Fatal(err)
 		}
 	}
+	return run(t, factlint, "-facts", filepath.Join(dir, "facts.json"), "-rules", filepath.Join(dir, "rules.json"), "-baseline", filepath.Join(dir, "baseline.json"))
 }

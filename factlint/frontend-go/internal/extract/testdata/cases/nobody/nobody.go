@@ -50,3 +50,15 @@ func LocalStill() string {
 
 // Idle has no body, and nothing uses it.
 func Idle()
+
+// Stringer takes a method value through a type parameter and converts t
+// implicitly. In its instance over opaque, the reference and the conversion
+// both name (opaque).String, which has no body, at no position.
+func Stringer[T interface{ String() string }](t T) {
+	f := t.String
+	_ = f
+	var x any = t
+	_ = x
+}
+
+func EntryStringer() { Stringer(opaque{}) }
