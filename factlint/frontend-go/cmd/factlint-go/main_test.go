@@ -127,8 +127,11 @@ func TestFactlintAcceptsTheFactsTheCommandWrites(t *testing.T) {
 	embedded := func(target, declared string) string {
 		return fmt.Sprintf("factlint: rule \"rule\": target %q is the method of an interface that has it from an interface it embeds; a use names the method where it is declared, so the rule could never fail; name %q\n", target, declared)
 	}
+	aliased := func(what, id, declared string) string {
+		return fmt.Sprintf("factlint: rule \"rule\": %s %q names a method through an alias of its type, and the facts name a method by the type itself; name %q\n", what, id, declared)
+	}
 	const written, capture = "written/written.go:", "cases/mw.CaptureBody"
-	const edges = "edges/edges.go:"
+	const edges, unnamed = "edges/edges.go:", "unnamed/unnamed.go:"
 	for _, tt := range []struct {
 		dir      string
 		rule     map[string]string
@@ -271,6 +274,11 @@ func TestFactlintAcceptsTheFactsTheCommandWrites(t *testing.T) {
 		{"cases", use("package", "cases/written", "(cases/written.Getter[int]).Fetch"), 1,
 			written + "164:9: rule: fix it [cases/written.Closes -> (cases/written.Getter[int]).Fetch]\n" +
 				written + "92:9: rule: fix it [cases/written.Fetches -> (cases/written.Getter[int]).Fetch]\n", ""},
+		// The method of an instance of a generic interface that only the
+		// instances of a generic body use is named where the body writes
+		// it.
+		{"cases", use("package", "cases/written", "(cases/written.Getter[[]int]).Fetch"), 2, "",
+			`factlint: rule "rule": target "(cases/written.Getter[[]int]).Fetch" is named only by the bodies the compiler makes for the instances of a generic function, which no source writes; name "(cases/written.Getter[X]).Fetch", which the generic function writes there` + "\n"},
 		{"cases", use("package", "cases/generic", "(*cases/generic.Box[T]).Put"), 1,
 			"generic/generic.go:21:39: rule: fix it [cases/generic.EntryMethod -> (*cases/generic.Box[T]).Put]\n" +
 				"generic/generic.go:68:53: rule: fix it [cases/generic.MethodValue -> (*cases/generic.Box[T]).Put]\n", ""},
@@ -309,11 +317,90 @@ func TestFactlintAcceptsTheFactsTheCommandWrites(t *testing.T) {
 		{"cases", reach("forbid-reach", "cases/edges.Convert", "(cases/edges.impl).Do"), 1, edges + "34:6: rule: fix it [cases/edges.Convert -> (cases/edges.impl).Do]", ""},
 		{"cases", reach("forbid-reach", "cases/edges.FuncValue", "cases/edges.target"), 1, edges + "36:34: rule: fix it [cases/edges.FuncValue -> cases/edges.target]", ""},
 		{"cases", reach("forbid-reach", "cases/initfunc.Entry", "cases/mw.CaptureBody"), 1, "initfunc/initfunc.go:7:39: rule: fix it [cases/initfunc.Entry -> cases/initfunc.init -> cases/initfunc.init#1 -> cases/mw.CaptureBody]", ""},
+
+		// The method of an interface without a name is named through the
+		// interface as written: two such interfaces are two targets, and a
+		// name that says no interface is none.
+		{"cases", use("package", "cases/...", "(interface{LM()}).LM"), 1,
+			unnamed + "19:51: rule: fix it [cases/unnamed.Value -> (interface{LM()}).LM]\n" +
+				unnamed + "9:27: rule: fix it [cases/unnamed.CallLit -> (interface{LM()}).LM]\n", ""},
+		{"cases", use("package", "cases/...", "(interface{LM(); Z()}).LM"), 1, unnamed + "16:6: rule: fix it [cases/unnamed.Other -> (interface{LM(); Z()}).LM]\n", ""},
+		{"cases", use("package", "cases/unnamed", "(interface).LM"), 2, "", `factlint: rule "rule": target "(interface).LM" is not in the facts`},
+		// The constraint a type parameter list writes out is such an
+		// interface, and so is one written over a type parameter.
+		{"cases", use("package", "cases/unnamed", "(interface{CM()}).CM"), 1, unnamed + "21:50: rule: fix it [cases/unnamed.Constrained -> (interface{CM()}).CM]\n", ""},
+		{"cases", reach("forbid-static-reach", "cases/unnamed.OpenInt", "(interface{Get() cases/unnamed.Open.T}).Get"), 1,
+			unnamed + "24:58: rule: fix it [cases/unnamed.OpenInt -> cases/unnamed.Open -> (interface{Get() cases/unnamed.Open.T}).Get]\n", note("cases/unnamed.OpenInt", 3, 1)},
+		// A method that a named interface has from an interface without a
+		// name that it embeds is named through the latter.
+		{"cases", use("package", "cases/unnamed", "(cases/unnamed.Lit).LM"), 2, "", embedded("(cases/unnamed.Lit).LM", "(interface{LM()}).LM")},
+		{"cases", reach("forbid-reach", "cases/unnamed.CallLit", "(cases/unnamed.Lit).LM"), 2, "", embedded("(cases/unnamed.Lit).LM", "(interface{LM()}).LM")},
+		{"cases", use("package", "cases/unnamed", "(interface{Unused()}).Unused"), 0, "", ""},
+		// The method of the builtin error is a target, used or not. It is
+		// the call through the interface; the method of a type that is an
+		// error is that type's, where it is called on the type.
+		{"cases", use("package", "cases/errs", "(error).Error"), 1,
+			"errs/errs.go:5:50: rule: fix it [cases/errs.Message -> (error).Error]\n" +
+				"errs/errs.go:7:50: rule: fix it [cases/errs.Later -> (error).Error]\n", ""},
+		{"cases", use("package", "cases/errs", "(cases/errs.Failure).Error"), 1, "errs/errs.go:15:47: rule: fix it [cases/errs.Direct -> (cases/errs.Failure).Error]\n", ""},
+		{"cases", use("package", "cases/edges", "(error).Error"), 0, "", ""},
+		{"app", use("package", "app/mw", "(error).Error"), 0, "", ""},
+		// An interface without a name has one spelling, however the source
+		// writes it: the rule that names it that way sees every use, and
+		// one that writes it another way is told the names most like it.
+		{"cases", use("package", "cases/spelled/...", "(interface{M(); ~int | string}).M"), 1,
+			"spelled/one/one.go:53:5: rule: fix it [cases/spelled/one.Terms -> (interface{M(); ~int | string}).M]\n" +
+				"spelled/two/two.go:47:5: rule: fix it [cases/spelled/two.Terms -> (interface{M(); ~int | string}).M]\n", ""},
+		{"cases", use("package", "cases/spelled/...", "(interface{M(); string | ~int}).M"), 2, "",
+			`factlint: rule "rule": target "(interface{M(); string | ~int}).M" is not in the facts; if it was renamed or removed, update the rule; the names most like it in the facts: "(interface{M(); ~int | string}).M", "(interface{M(); ~int}).M", "(interface{M(); bool | ~int}).M"` + "\n"},
+		// A method is named through the interface without a name that it is
+		// called through, and where another interface declares it.
+		{"cases", use("package", "cases/spelled/...", "(interface{Read([]uint8) (int, error); X()}).Read"), 1,
+			"spelled/one/one.go:101:8: rule: fix it [cases/spelled/one.Through -> (interface{Read([]uint8) (int, error); X()}).Read]\n" +
+				"spelled/one/one.go:160:8: rule: fix it [cases/spelled/one.Bounded -> (interface{Read([]uint8) (int, error); X()}).Read]\n" +
+				"spelled/two/two.go:90:8: rule: fix it [cases/spelled/two.Through -> (interface{Read([]uint8) (int, error); X()}).Read]\n", ""},
+		{"cases", use("package", "cases/spelled/...", "(io.Reader).Read"), 1, "spelled/one/one.go:101:8: rule: fix it [cases/spelled/one.Through -> (io.Reader).Read]\n" +
+			"spelled/one/one.go:160:8: rule: fix it [cases/spelled/one.Bounded -> (io.Reader).Read]\n", ""},
+		// An interface over a type parameter is that of one function.
+		{"cases", use("package", "cases/...", "(interface{Get() cases/spelled/one.Open.T}).Get"), 1,
+			"spelled/one/one.go:106:58: rule: fix it [cases/spelled/one.Open -> (interface{Get() cases/spelled/one.Open.T}).Get]\n", ""},
+		// A method declared through an alias of its type is in the scope of
+		// its package, and is named by the type: a rule that names it
+		// through the alias is told so, of a dependency's type too.
+		{"cases", use("package", "cases/promoted/byalias", capture), 1,
+			"promoted/byalias/byalias.go:15:32: rule: fix it [(*cases/promoted/byalias.U).m -> cases/mw.CaptureBody]\n", ""},
+		{"cases", use("function", "(*cases/promoted/byalias.U).m", capture), 1,
+			"promoted/byalias/byalias.go:15:32: rule: fix it [(*cases/promoted/byalias.U).m -> cases/mw.CaptureBody]\n", ""},
+		{"cases", use("package", "cases/aliased/v1", "(cases/aliased/v1.Rule).Twin"), 1,
+			"aliased/v1/v1.go:38:36: rule: fix it [cases/aliased/v1.Twins -> (cases/aliased/v1.Rule).Twin]\n" +
+				"aliased/v1/v1.go:38:46: rule: fix it [cases/aliased/v1.Twins -> (cases/aliased/v1.Rule).Twin]\n", ""},
+		{"cases", use("package", "cases/aliased/v1", "(cases/aliased/v1.Same).Twin"), 2, "", aliased("target", "(cases/aliased/v1.Same).Twin", "(cases/aliased/v1.Rule).Twin")},
+		{"cases", reach("forbid-static-reach", "cases/aliased/v1.Twins", "(*cases/aliased/v1alpha1.Rule).Doc"), 2, "", aliased("target", "(*cases/aliased/v1alpha1.Rule).Doc", "(cases/aliased/v1.Rule).Doc")},
+		{"cases", reach("forbid-reach", "(*cases/promoted/byalias.UA).m", capture), 2, "", aliased("entry", "(*cases/promoted/byalias.UA).m", "(*cases/promoted/byalias.U).m")},
+		{"dep/user", use("package", "depuser/use", "(deplib/d.Boxed).String"), 2, "", aliased("target", "(deplib/d.Boxed).String", "(deplib/d.Box[T]).String")},
+		// A generic function reached only through the function the compiler
+		// makes to hand it the type parameters of its caller makes its calls
+		// itself, and they are counted, once. One that has an instance on
+		// the way as well is counted in the instance.
+		{"cases", reach("forbid-static-reach", "cases/instwrap.Caller", capture), 0, "", note("cases/instwrap.Caller", 3, 1)},
+		{"cases", reach("forbid-static-reach", "cases/instwrap.CallerOfBoth", capture), 0, "", note("cases/instwrap.CallerOfBoth", 4, 1)},
 	} {
 		dir := t.TempDir()
 		facts, stderr, code := run(t, frontend, "-dir", testdata+tt.dir)
 		if code != 0 {
 			t.Fatalf("%s: factlint-go: exit code %d, stderr %q", tt.dir, code, stderr)
+		}
+		// The fixtures hold exceptions for rules of other tests. Each is a
+		// finding whatever the rule finds, and no row could be clean with
+		// them, so the rule is checked against the facts without them.
+		var doc extract.Facts
+		if err := json.Unmarshal([]byte(facts), &doc); err != nil {
+			t.Fatalf("%s: the output is not facts: %v", tt.dir, err)
+		}
+		doc.Allows = []extract.Allow{}
+		without, err := json.Marshal(doc)
+		if err != nil {
+			t.Fatal(err)
 		}
 		rule := map[string]string{"id": "rule", "message": "fix it", "evidence": "none: a test"}
 		for field, value := range tt.rule {
@@ -323,23 +410,12 @@ func TestFactlintAcceptsTheFactsTheCommandWrites(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for name, data := range map[string][]byte{"facts.json": []byte(facts), "rules.json": rules} {
+		for name, data := range map[string][]byte{"facts.json": without, "rules.json": rules} {
 			if err := os.WriteFile(filepath.Join(dir, name), data, 0o644); err != nil {
 				t.Fatal(err)
 			}
 		}
 		stdout, stderr, code := run(t, factlint, "-facts", filepath.Join(dir, "facts.json"), "-rules", filepath.Join(dir, "rules.json"), "-baseline", filepath.Join(dir, "baseline.json"))
-		// The fixtures hold exceptions for rules of other tests; each is a
-		// finding of its own, whatever the rule finds.
-		var findings strings.Builder
-		for _, line := range strings.SplitAfter(stdout, "\n") {
-			if strings.Contains(line, ": invalid exception: unknown rule ") {
-				tt.wantCode = 1
-			} else {
-				findings.WriteString(line)
-			}
-		}
-		stdout = findings.String()
 		whole := tt.wantOut == "" || strings.HasSuffix(tt.wantOut, "\n")
 		if code != tt.wantCode || !strings.Contains(stdout, tt.wantOut) || whole && stdout != tt.wantOut || !strings.HasPrefix(stderr, tt.wantErr) || tt.wantErr == "" && stderr != "" {
 			t.Errorf("%s, %v: exit code %d, want %d\nstdout: %s\nwant:   %s\nstderr: %s\nwant:   %s", tt.dir, tt.rule, code, tt.wantCode, stdout, tt.wantOut, stderr, tt.wantErr)

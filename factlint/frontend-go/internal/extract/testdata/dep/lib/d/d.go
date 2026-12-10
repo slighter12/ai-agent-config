@@ -31,3 +31,21 @@ func Pair[A, B any](a A, b B) string { return fmt.Sprint(a, b) }
 type Pair2[A, B any] struct{}
 
 func (Pair2[A, B]) String() string { var a A; var b B; return fmt.Sprint(a, b) }
+
+// Holder has Held from an interface without a name that it embeds. Nothing
+// in the depuser module uses it.
+type Holder interface{ interface{ Held() } }
+
+// Other names for types: of an instance of a generic type, of an interface,
+// of an interface that has a method from one without a name, and one that
+// is not exported.
+type Boxed = Box[int]
+
+type Shower = fmt.Stringer
+
+type Held = Holder
+
+type hidden = Box[string]
+
+// Hidden keeps the name in what the compiler writes out for the package.
+var Hidden hidden

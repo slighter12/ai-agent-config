@@ -487,14 +487,13 @@ func TestForbidUse(t *testing.T) {
 	}{
 		{name: "a written reference in the package", facts: with(ref), rule: inWorker, wantCode: 1, wantOut: inSetup},
 		{name: "a static call in the package", facts: with(useVia(capture, "worker/server.go:33:8", "call", "static")), rule: inWorker, wantCode: 1, wantOut: inSetup},
-		{name: "no use in the package", facts: with(), rule: inWorker, wantCode: 0},
 		{name: "a call through an interface is a use of the method of the interface",
 			facts: with(useVia("(app/mw.Capturer).Capture", "worker/server.go:33:8", "call", "interface")),
 			rule:  `"package":"app/worker","target":"(app/mw.Capturer).Capture"`, wantCode: 1,
 			wantOut: "worker/server.go:33:8: no-capture: drop the middleware [app/worker.setup -> (app/mw.Capturer).Capture]\n"},
 		{name: "a subtree holds the package and those below it, and no package that only starts like it",
 			facts: with(ref), rule: `"package":"app/worker/...","target":"app/mw.CaptureBody"`, wantCode: 1, wantOut: inJobs + inSetup},
-		{name: "a package is not the packages below it", facts: with(), rule: inWorker, wantCode: 0},
+		{name: "no use in the package: a package is not the packages below it", facts: with(), rule: inWorker, wantCode: 0},
 		{name: "a function", facts: with(ref), rule: `"function":"app/worker.setup","target":"app/mw.CaptureBody"`, wantCode: 1, wantOut: inSetup},
 		{name: "a function is not what it calls", facts: with(ref), rule: `"function":"app/worker.NewServer","target":"app/mw.CaptureBody"`, wantCode: 0},
 		{name: "a compiler-made body named as a function", facts: with(), rule: `"function":"(app/worker.T).M$bound","target":"app/mw.CaptureBody"`, wantCode: 1,
@@ -755,6 +754,13 @@ func TestRunRefusesMalformedRules(t *testing.T) {
 			}
 		})
 	}
+	// A rules file that holds no rule checks nothing, and would pass for one
+	// whose rules all hold.
+	for _, rules := range []string{`{"format":1}`, `{"format":1,"rules":[]}`, `{"format":1,"rules":null}`} {
+		if code, out, errOut, _ := run(t, facts, rules, "", false); code != 2 || out != "" || !strings.Contains(errOut, "rules: the file holds no rule") {
+			t.Errorf("%s: exit code = %d, want 2 and the reason on stderr\nstdout: %s\nstderr: %s", rules, code, out, errOut)
+		}
+	}
 	for _, tt := range []struct{ name, kind, fields string }{
 		{"forbid-use", "forbid-use", pkg + "," + target}, {"forbid-reach", "forbid-reach", entry + "," + target}, {"forbid-static-reach", "forbid-static-reach", entry + "," + target},
 	} {
@@ -778,6 +784,9 @@ func TestRunRefusesFactsItCannotRead(t *testing.T) {
 		{"an unknown kind of use", strings.Replace(facts, `"via":"static"`, `"via":"direct"`, 1), ruleOf("forbid-use", inWorker),
 			`facts: app/worker.NewServer uses "app/mw.CaptureBody" via "direct", which is no kind of use factlint knows`},
 		{"a use that does not say its kind", strings.Replace(facts, `"via":"static"`, `"via":""`, 1), ruleOf("forbid-reach", fromEntry), `via "", which is no kind of use factlint knows`},
+		{"a use that is neither a call nor a reference", strings.Replace(facts, `"kind":"call"`, `"kind":"invoke"`, 1), ruleOf("forbid-use", inWorker),
+			`facts: app/worker.NewServer uses "app/mw.CaptureBody" as a "invoke", which is neither a call nor a ref`},
+		{"a use that does not say whether it is a call", strings.Replace(facts, `"kind":"call"`, `"kind":""`, 1), ruleOf("forbid-reach", fromEntry), `as a "", which is neither a call nor a ref`},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			code, out, errOut, _ := run(t, tt.facts, tt.rules, "", false)
@@ -788,5 +797,111 @@ func TestRunRefusesFactsItCannotRead(t *testing.T) {
 	}
 	if code, _, errOut, _ := run(t, facts, ruleOf("forbid-use", inWorker), `{"format":2,"violations":[],"unresolved":[]}`, false); code != 2 || !strings.Contains(errOut, "baseline: unsupported format 2") {
 		t.Errorf("baseline of format 2: exit code = %d, want 2\nstderr: %s", code, errOut)
+	}
+}
+
+// A rule that names what the facts do not hold is an error, and the error
+// says what the rule may mean: the method by its type, where the rule names
+// it through an alias of the type, and else the names in the facts that are
+// most like the one it wrote.
+func TestRunSaysWhichNameARuleMayMean(t *testing.T) {
+	facts := strings.Replace(factsOf(
+		record("app/worker.NewServer", "app/worker", 0, useVia("(app/worker.T).M", "worker/server.go:12:9", "call", "static")),
+		record("(app/worker.T).M", "app/worker", 0, useVia(capture, "worker/server.go:20:3", "call", "static")),
+		record("(interface{A(); B()}).A$bound", "", 0),
+		record(capture, "app/mw", 0),
+	), `"declared":["os.Getenv"]`, `"declared":["os.Getenv","(interface{A()}).A","(interface{A(); B()}).A","(interface{A(); B()}).B","app/mw.CaptureBodies","app/mw.CaptureBodyAgain","app/mw.Other","(interface{Z(); github.com/example/project/internal/mw.m()}).m","(interface{Z(); github.com/example/project/internal/other.m()}).m"],
+ "aliases":[{"id":"(app/worker.A).M","stands_for":"(app/worker.T).M"},{"id":"(app/mw.Raw).Marshal","stands_for":"(app/mw/text.Value).Marshal"}]`, 1)
+	const alias = ` names a method through an alias of its type, and the facts name a method by the type itself; name `
+	for _, tt := range []struct{ name, kind, rule, wantErr string }{
+		{"a target named through an alias", "forbid-use", `"package":"app/worker","target":"(app/mw.Raw).Marshal"`,
+			`rule "no-capture": target "(app/mw.Raw).Marshal"` + alias + `"(app/mw/text.Value).Marshal"`},
+		{"of every kind of rule", "forbid-reach", `"entry":"app/worker.NewServer","target":"(app/worker.A).M"`,
+			`rule "no-capture": target "(app/worker.A).M"` + alias + `"(app/worker.T).M"`},
+		{"an entry named through an alias", "forbid-static-reach", `"entry":"(app/worker.A).M","target":"app/mw.CaptureBody"`,
+			`rule "no-capture": entry "(app/worker.A).M"` + alias + `"(app/worker.T).M"`},
+		{"a function named through an alias", "forbid-use", `"function":"(app/worker.A).M","target":"app/mw.CaptureBody"`,
+			`rule "no-capture": function "(app/worker.A).M"` + alias + `"(app/worker.T).M"`},
+		// The three names nearest to the one written, the nearest first: a
+		// name is as far as the characters that only one of the two has.
+		{"a target that is like others", "forbid-use", `"package":"app/worker","target":"app/mw.CaptureBod"`,
+			`rule "no-capture": target "app/mw.CaptureBod" is not in the facts; if it was renamed or removed, update the rule; the names most like it in the facts: "app/mw.CaptureBody", "app/mw.CaptureBodies", "app/mw.CaptureBodyAgain"`},
+		{"an interface written another way", "forbid-use", `"package":"app/worker","target":"(interface{B(); A()}).A"`,
+			`rule "no-capture": target "(interface{B(); A()}).A" is not in the facts; if it was renamed or removed, update the rule; the names most like it in the facts: "(interface{A(); B()}).A", "(interface{A(); B()}).B", "(interface{A()}).A"`},
+		{"an entry that is like a record", "forbid-reach", `"entry":"app/worker.NewServe","target":"app/mw.CaptureBody"`,
+			`rule "no-capture": entry "app/worker.NewServe" is not in the facts; if it was renamed or removed, update the rule; the names most like it in the facts: "app/worker.NewServer"`},
+		{"a function that is like a record", "forbid-use", `"function":"(app/worker.T).N","target":"app/mw.CaptureBody"`,
+			`rule "no-capture": function "(app/worker.T).N" matches no function in the facts; if it was renamed or removed, update the rule; the names most like it in the facts: "(app/worker.T).M"`},
+		{"a package that is like another", "forbid-use", `"package":"app/wrker","target":"app/mw.CaptureBody"`,
+			`rule "no-capture": package "app/wrker" matches no function in the facts; if it was renamed or removed, update the rule; the names most like it in the facts: "app/worker"`},
+		// The name of a method that is not exported is written with the
+		// path of its package; a rule that leaves the path out is told
+		// which names have one, whatever its length.
+		{"an unexported method without its package", "forbid-use", `"package":"app/worker","target":"(interface{Z(); m()}).m"`,
+			`rule "no-capture": target "(interface{Z(); m()}).m" is not in the facts; if it was renamed or removed, update the rule; the names most like it in the facts: "(interface{Z(); github.com/example/project/internal/mw.m()}).m", "(interface{Z(); github.com/example/project/internal/other.m()}).m"`},
+		// A name is offered only if a rule may name it: no function the
+		// compiler makes.
+		{"a target that is like a function the compiler makes", "forbid-use", `"package":"app/worker","target":"(interface{A(); B()}).A$boun"`,
+			`rule "no-capture": target "(interface{A(); B()}).A$boun" is not in the facts; if it was renamed or removed, update the rule; the names most like it in the facts: "(interface{A(); B()}).A", "(interface{A(); B()}).B", "(interface{A()}).A"`},
+		// A name further from every other than half its length is like
+		// none.
+		{"a target like nothing", "forbid-use", `"package":"app/worker","target":"net/http.Get"`,
+			`rule "no-capture": target "net/http.Get" is not in the facts; if it was renamed or removed, update the rule`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			code, out, errOut, _ := run(t, facts, ruleOf(tt.kind, tt.rule), "", false)
+			if want := "factlint: " + tt.wantErr + "\n"; code != 2 || out != "" || errOut != want {
+				t.Errorf("exit code = %d, want 2\nstdout: %s\nstderr: %s\nwant:   %s", code, out, errOut, want)
+			}
+		})
+	}
+}
+
+// In a generic body, the source writes the interface over the type
+// parameter; only the instances of the body, which the compiler makes,
+// name the interface over a type argument. A rule on that name is an error
+// for the kinds that keep to what the source writes, and the error names
+// what the generic body writes there instead, unless the source of some
+// function writes the name too.
+func TestRunRefusesATargetOnlyInstancesName(t *testing.T) {
+	const open, closed, at = "(interface{Get() app/worker.Open.T}).Get", "(interface{Get() int}).Get", "worker/open.go:3:9"
+	// generic returns facts in which a generic function and its instance
+	// call through the interface, and the declared names are those given.
+	generic := func(declared string, more ...string) string {
+		records := append([]string{
+			record("app/worker.Open", "app/worker", 1, useVia(open, at, "call", "interface"), useVia("app/worker.Open[int]", "", "call", "instance")),
+			madeFor("app/worker.Open", record("app/worker.Open[int]", "", 1, useVia(closed, at, "call", "interface"))),
+			record("app/worker.NewServer", "app/worker", 0, useVia("app/worker.Open[int]", "worker/server.go:12:9", "call", "static"), useVia("app/worker.Open", "worker/server.go:12:9", "call", "static")),
+		}, more...)
+		return strings.Replace(strings.Replace(factsOf(records...),
+			`"unrecorded":[`, `"unrecorded":[{"id":"`+open+`","pkg":""},{"id":"`+closed+`","pkg":""},`, 1),
+			`"declared":["os.Getenv"`, `"declared":["os.Getenv"`+declared, 1)
+	}
+	refused := `factlint: rule "no-capture": target "` + closed + `" is named only by the bodies the compiler makes for the instances of a generic function, which no source writes; name "` + open + `", which the generic function writes there` + "\n"
+	for _, tt := range []struct {
+		name, facts, kind, rule string
+		wantCode                int
+		wantOut, wantErr        string
+	}{
+		{"by forbid-use", generic(""), "forbid-use", `"package":"app/worker","target":"` + closed + `"`, 2, "", refused},
+		{"also when a source declares the name", generic(`,"` + closed + `"`), "forbid-use", `"package":"app/worker","target":"` + closed + `"`, 2, "", refused},
+		{"by forbid-static-reach", generic(""), "forbid-static-reach", `"entry":"app/worker.NewServer","target":"` + closed + `"`, 2, "", refused},
+		{"the name the generic body writes", generic(""), "forbid-use", `"package":"app/worker","target":"` + open + `"`, 1,
+			at + ": no-capture: drop the middleware [app/worker.Open -> " + open + "]\n", ""},
+		{"forbid-reach follows the instance", generic(""), "forbid-reach", `"entry":"app/worker.NewServer","target":"` + closed + `"`, 1,
+			at + ": no-capture: drop the middleware [app/worker.NewServer -> app/worker.Open[int] -> " + closed + "]\n", ""},
+		{"a name the source writes", generic("", record("app/worker.Direct", "app/worker", 1, useVia(closed, "worker/direct.go:5:2", "call", "interface"))),
+			"forbid-use", `"package":"app/worker","target":"` + closed + `"`, 1,
+			"worker/direct.go:5:2: no-capture: drop the middleware [app/worker.Direct -> " + closed + "]\n", ""},
+		// A name that is like such a name is not told to use it.
+		{"is not offered for another", generic(""), "forbid-use", `"package":"app/worker","target":"(interface{Get() it}).Get"`, 2, "",
+			`factlint: rule "no-capture": target "(interface{Get() it}).Get" is not in the facts; if it was renamed or removed, update the rule` + "\n"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			code, out, errOut, _ := run(t, tt.facts, ruleOf(tt.kind, tt.rule), "", false)
+			if code != tt.wantCode || out != tt.wantOut || errOut != tt.wantErr {
+				t.Errorf("exit code = %d, want %d\nstdout: %s\nwant:   %s\nstderr: %s\nwant:   %s", code, tt.wantCode, out, tt.wantOut, errOut, tt.wantErr)
+			}
+		})
 	}
 }

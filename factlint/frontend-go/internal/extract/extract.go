@@ -63,15 +63,31 @@ type Facts struct {
 	// Unrecorded lists every function that a use names and no record
 	// describes.
 	Unrecorded []Unrecorded `json:"unrecorded"`
-	// Declared lists every function the loaded packages declare, used or
-	// not: the functions and methods of the analyzed packages and of every
-	// package they import, directly or not, and the methods of the
-	// interfaces those packages declare.
+	// Declared lists every function that exists to be named, used or not:
+	// the functions and methods the analyzed packages declare, the methods
+	// of the interfaces they declare or write without a name, and the
+	// method of the builtin error. Of every other loaded package (each one
+	// they import, directly or not), only the functions and methods with an
+	// exported name are listed.
 	Declared []string `json:"declared"`
-	// Embedded lists every method that an interface of those packages has
-	// from an interface it embeds. No use names a method that way.
+	// Embedded lists every method that an interface those packages declare
+	// by name has from an interface it embeds; of a package that is not
+	// analyzed, only methods with an exported name. No use names a method
+	// that way. An interface without a name is not listed for the methods
+	// it has from one it embeds.
 	Embedded []Embedded `json:"embedded"`
-	Allows   []Allow    `json:"allows"`
+	// Aliases lists the names that the source can give a method and that
+	// no use has: those through another name of its type, an alias. Of a
+	// package that is not analyzed, only exported names are listed.
+	Aliases []Alias `json:"aliases"`
+	Allows  []Allow `json:"allows"`
+}
+
+// Alias is a method named through another name of its type. StandsFor is
+// the method as declared, which is what a use names.
+type Alias struct {
+	ID        string `json:"id"`
+	StandsFor string `json:"stands_for"`
 }
 
 // Embedded is the method that an interface has from an interface it embeds,
@@ -248,18 +264,34 @@ func Run(dir string, tags, patterns []string) (*Facts, error) {
 	prog, ssaPkgs := ssautil.Packages(pkgs, ssa.InstantiateGenerics)
 	prog.Build()
 	analyzed := map[*ssa.Package]*packages.Package{}
+	local := map[*types.Package]*types.Info{}
 	for i, p := range ssaPkgs {
 		if p != nil {
 			analyzed[p] = pkgs[i]
+			local[pkgs[i].Types] = pkgs[i].TypesInfo
 		}
 	}
+	// Every id is written by spell; see there for how a type is written.
+	spell := newSpeller(local)
 
 	// fns are the functions to record, and queue those of them whose bodies
 	// are still to be searched for more.
 	fns := map[*ssa.Function]bool{}
 	var queue []*ssa.Function
+	// Once the queue is worked off, fns is complete, and the records are
+	// made of it in no order. A function found after that would have a
+	// record or not as that order has it: late holds it, and Run fails. No
+	// valid program is known to get there: the search above goes through
+	// everything that the making of a record looks at. The check is kept
+	// for the day a change to one of the two forgets the other.
+	searched := false
+	late := map[*ssa.Function]bool{}
 	enqueue := func(fn *ssa.Function) {
-		if fn != nil && !fns[fn] {
+		switch {
+		case fn == nil || fns[fn]:
+		case searched:
+			late[fn] = true
+		default:
 			fns[fn] = true
 			queue = append(queue, fn)
 		}
@@ -410,7 +442,11 @@ func Run(dir string, tags, patterns []string) (*Facts, error) {
 	for len(queue) > 0 {
 		fn := queue[0]
 		queue = queue[1:]
-		if origin := fn.Origin(); origin != nil {
+		// The function the compiler makes to call a generic function with
+		// the type parameters of the caller (an instantiation wrapper) has
+		// an origin as well. It only calls the generic function, which
+		// makes its calls itself: it is no instance.
+		if origin := fn.Origin(); origin != nil && !strings.HasPrefix(fn.Synthetic, "instantiation wrapper ") {
 			instances[origin] = append(instances[origin], fn)
 		}
 		for _, m := range handed(fn) {
@@ -435,6 +471,7 @@ func Run(dir string, tags, patterns []string) (*Facts, error) {
 			}
 		}
 	}
+	searched = true
 
 	// Methods by name, the possible callees of an interface call: it runs
 	// the method of that name of any type that implements the interface.
@@ -484,16 +521,18 @@ func Run(dir string, tags, patterns []string) (*Facts, error) {
 
 	// Every function gets an id that no other function has, unless the two
 	// are one thing built twice. A declared function keeps its plain name,
-	// which is what a rule writes. A compiler-made function that prints like
-	// another function says what it is after the name: the wrapper that
-	// promotes an unexported method of another package prints like a method
-	// its receiver declares, and the wrapper that a generic body calls an
-	// instantiated method through prints like that method.
+	// which is what a rule writes. A compiler-made function that is named
+	// like another function says what it is after the name: the wrapper
+	// that promotes an unexported method of another package is named like a
+	// method of that name that its receiver declares. Which names are alike
+	// is decided on the names as the ids write them, not as the compiler
+	// prints them: a method declared through an alias of its type is named
+	// by the type.
 	madeBy := func(fn *ssa.Function) string {
-		if strings.HasPrefix(fn.Synthetic, "from type information") {
-			return "" // a declared function of a dependency
+		if fn.Synthetic == "" || strings.HasPrefix(fn.Synthetic, "from type information") {
+			return "" // a declared function, of a dependency too
 		}
-		return fn.Synthetic
+		return spell.made(fn)
 	}
 	top := func(fn *ssa.Function) *ssa.Function {
 		for fn.Parent() != nil {
@@ -503,10 +542,12 @@ func Run(dir string, tags, patterns []string) (*Facts, error) {
 	}
 	byName := map[string]map[string][]*ssa.Function{}
 	for fn := range fns {
-		if fn = top(fn); byName[fn.String()] == nil {
-			byName[fn.String()] = map[string][]*ssa.Function{}
+		fn = top(fn)
+		name := spell.built(fn)
+		if byName[name] == nil {
+			byName[name] = map[string][]*ssa.Function{}
 		}
-		if group := byName[fn.String()]; !slices.Contains(group[madeBy(fn)], fn) {
+		if group := byName[name]; !slices.Contains(group[madeBy(fn)], fn) {
 			group[madeBy(fn)] = append(group[madeBy(fn)], fn)
 		}
 	}
@@ -521,19 +562,22 @@ func Run(dir string, tags, patterns []string) (*Facts, error) {
 		return nil, fmt.Errorf("%d name(s) each stand for more than one declared function, first: %q", len(clashes), clashes[0])
 	}
 	ids := map[*ssa.Function]string{}
-	id := func(fn *ssa.Function) string {
+	var id func(fn *ssa.Function) string
+	id = func(fn *ssa.Function) string {
 		if name, ok := ids[fn]; ok {
 			return name
 		}
-		outer := top(fn)
-		name := outer.String()
-		// A function literal is named after the function around it.
-		nested := strings.TrimPrefix(fn.String(), name)
-		if made := madeBy(outer); made != "" && len(byName[name]) > 1 {
-			name += " [" + made + "]"
+		if outer := top(fn); outer != fn {
+			// A function literal is named after the function around it.
+			ids[fn] = id(outer) + strings.TrimPrefix(fn.String(), outer.String())
+			return ids[fn]
 		}
-		ids[fn] = name + nested
-		return ids[fn]
+		name := spell.built(fn)
+		if by := madeBy(fn); by != "" && len(byName[name]) > 1 {
+			name += " [" + by + "]"
+		}
+		ids[fn] = name
+		return name
 	}
 
 	// Positions are where the code is written: a //line directive must not
@@ -557,11 +601,15 @@ func Run(dir string, tags, patterns []string) (*Facts, error) {
 	// the function made of a function literal or of the body of a loop over
 	// an iterator function. A place that calls what it names is where the
 	// call is made.
+	// through is the type that has the method f, when a selection names it:
+	// that of the value, or of the embedded field the method is promoted
+	// from.
 	type mention struct {
-		f    *types.Func
-		lit  *ssa.Function
-		pos  token.Pos
-		call bool
+		f       *types.Func
+		through types.Type
+		lit     *ssa.Function
+		pos     token.Pos
+		call    bool
 	}
 	// read lists what the source of fn mentions, in the order it is written.
 	// The function literals inside fn, and the bodies of its loops over
@@ -572,8 +620,12 @@ func Run(dir string, tags, patterns []string) (*Facts, error) {
 		// starts with it, else at its opening parenthesis.
 		started := map[*ast.CallExpr]token.Pos{}
 		called := map[ast.Node]token.Pos{}
+		selected := map[*ast.Ident]types.Type{}
 		name := func(n ast.Node, f *types.Func, lit *ssa.Function, pos token.Pos) {
 			m := mention{f: f, lit: lit, pos: pos}
+			if id, ok := n.(*ast.Ident); ok {
+				m.through = selected[id]
+			}
 			if at, ok := called[n]; ok {
 				m.pos, m.call = at, true
 			}
@@ -625,6 +677,17 @@ func Run(dir string, tags, patterns []string) (*Facts, error) {
 					}
 					return false
 				}
+			case *ast.SelectorExpr:
+				if sel := pkg.TypesInfo.Selections[n]; sel != nil {
+					t := sel.Recv()
+					for _, field := range sel.Index()[:len(sel.Index())-1] {
+						if p, ok := t.Underlying().(*types.Pointer); ok {
+							t = p.Elem()
+						}
+						t = t.Underlying().(*types.Struct).Field(field).Type()
+					}
+					selected[n.Sel] = t
+				}
 			case *ast.Ident:
 				if f, ok := pkg.TypesInfo.Uses[n].(*types.Func); ok {
 					name(n, f, nil, n.Pos())
@@ -637,46 +700,38 @@ func Run(dir string, tags, patterns []string) (*Facts, error) {
 		}
 		return found
 	}
-	// spelled names a type as the names of its methods do: a generic type
-	// with its type parameters by name, pkg.I[X].
-	spelled := func(named *types.Named) string {
-		params := make([]types.Type, named.TypeParams().Len())
-		if len(params) == 0 {
-			return types.TypeString(named, nil)
-		}
-		for i := range params {
-			params[i] = named.TypeParams().At(i)
-		}
-		self, err := types.Instantiate(nil, named, params, false)
-		if err != nil {
-			return types.TypeString(named, nil)
-		}
-		return types.TypeString(self, nil)
-	}
-	// declared names the method m of an interface as it is declared. The
-	// type parameters of a generic interface are written by name, as those
-	// of a generic type are in the name of its methods: (pkg.I[X]).M.
-	declared := func(m *types.Func) string {
-		named, ok := types.Unalias(m.Signature().Recv().Type()).(*types.Named)
-		if !ok || named.TypeParams().Len() == 0 || named.TypeArgs().Len() > 0 {
-			return m.FullName()
-		}
-		return "(" + spelled(named) + ")." + m.Name()
-	}
-	// abstract names the method of an interface. The method of an instance
-	// of a generic interface is also the method as declared, which is what a
-	// rule names.
+	// abstract names the method m of an interface, used through a value of
+	// the type through. A method is named where it is declared: through the
+	// interface that declares it, a generic one with its type parameters by
+	// name, (pkg.I[X]).M. The method of an instance of a generic interface
+	// is that and also the method as declared, which is what a rule names.
 	// The interface over a type parameter of the body that uses it is no
-	// instance: it names a type that only that body knows, by a name that
-	// may be the one the interface declares, and each instance of the body
-	// says which instance it is. Such a use is one of the method as
-	// declared, once.
-	abstract := func(m *types.Func) []string {
-		origin := m.Origin()
-		if origin == m || open(m.Signature().Recv().Type()) {
-			return []string{declared(origin)}
+	// instance: it names a type that only that body knows, and each
+	// instance of the body says which instance it is. Such a use is one of
+	// the method as declared, once.
+	//
+	// An interface without a name declares nothing that another place could
+	// not write again, and is the same type however it comes by its
+	// methods: a method used through one is named through it, written out,
+	// (interface{M()}).M, whichever interface declares the method, and
+	// where it is declared as well. The last name is always the method as
+	// declared.
+	abstract := func(m *types.Func, through types.Type) []string {
+		var names []string
+		name := func(as string) {
+			names = append(slices.DeleteFunc(names, func(other string) bool { return other == as }), as)
 		}
-		return []string{m.FullName(), declared(origin)}
+		if param, ok := types.Unalias(through).(*types.TypeParam); ok {
+			through = param.Constraint()
+		}
+		if unnamed, ok := types.Unalias(through).(*types.Interface); ok {
+			name(spell.function("", unnamed, nil, m.Name()))
+		}
+		if m.Origin() != m && !open(m.Signature().Recv().Type()) {
+			name(spell.declared(m))
+		}
+		name(spell.declared(m.Origin()))
+		return names
 	}
 	// standsFor names the declared function that fn, a body the compiler
 	// makes, stands for: the generic function of an instance, and the
@@ -701,7 +756,8 @@ func Run(dir string, tags, patterns []string) (*Facts, error) {
 				}
 				switch callee := call.Common().StaticCallee(); {
 				case call.Common().IsInvoke():
-					return declared(call.Common().Method.Origin())
+					names := abstract(call.Common().Method, call.Common().Value.Type())
+					return names[len(names)-1]
 				case callee == nil || callee == fn:
 					return ""
 				case callee.Pkg != nil:
@@ -714,7 +770,7 @@ func Run(dir string, tags, patterns []string) (*Facts, error) {
 		return ""
 	}
 
-	facts := &Facts{Format: 3, Frontend: Frontend{Language: "go", Precision: "typed", Build: build}, Packages: []string{}, Functions: []Function{}, Unrecorded: []Unrecorded{}, Declared: []string{}, Embedded: []Embedded{}, Allows: []Allow{}}
+	facts := &Facts{Format: 3, Frontend: Frontend{Language: "go", Precision: "typed", Build: build}, Packages: []string{}, Functions: []Function{}, Unrecorded: []Unrecorded{}, Declared: []string{}, Embedded: []Embedded{}, Aliases: []Alias{}, Allows: []Allow{}}
 	for _, p := range analyzed {
 		facts.Packages = append(facts.Packages, p.PkgPath)
 	}
@@ -726,11 +782,19 @@ func Run(dir string, tags, patterns []string) (*Facts, error) {
 	// instantiated method through for each body. Those share an id and a
 	// record, which holds each use as often as the body with the most of
 	// it, whatever the order the bodies come in.
-	keep := func(body *Function) {
+	// Bodies that share a record are the same thing: one that is written in
+	// a package, or inside another function, or stands for another declared
+	// function than the record does is another function under the same
+	// name, and the record would be whichever of them came first. No valid
+	// program is known to get there.
+	keep := func(body *Function) error {
 		rec := records[body.ID]
 		if rec == nil {
 			records[body.ID] = body
-			return
+			return nil
+		}
+		if rec.Pkg != body.Pkg || rec.Parent != body.Parent || rec.StandsFor != body.StandsFor {
+			return fmt.Errorf("two functions are named %q: one of package %q, written inside %q, that stands for %q, and one of package %q, written inside %q, that stands for %q", body.ID, rec.Pkg, rec.Parent, rec.StandsFor, body.Pkg, body.Parent, body.StandsFor)
 		}
 		if rec.At == "" || body.At != "" && body.At < rec.At {
 			rec.At = body.At
@@ -739,6 +803,7 @@ func Run(dir string, tags, patterns []string) (*Facts, error) {
 		rec.Reflective = max(rec.Reflective, body.Reflective)
 		rec.Uses = union(rec.Uses, body.Uses)
 		rec.Unresolved = union(rec.Unresolved, body.Unresolved)
+		return nil
 	}
 	// used holds every function a use names, with its package.
 	used := map[Unrecorded]bool{}
@@ -765,8 +830,8 @@ func Run(dir string, tags, patterns []string) (*Facts, error) {
 	}
 	// nameAbstract records in body a use of the method m of an interface,
 	// which is no function body anywhere and has no record.
-	nameAbstract := func(body *Function, m *types.Func, pos, kind string, once map[string]bool) {
-		for _, name := range abstract(m) {
+	nameAbstract := func(body *Function, m *types.Func, through types.Type, pos, kind string, once map[string]bool) {
+		for _, name := range abstract(m, through) {
 			if !once[name] {
 				body.Uses = append(body.Uses, Use{Target: name, At: pos, Kind: kind, Via: "interface"})
 				used[Unrecorded{ID: name}] = true
@@ -791,7 +856,7 @@ func Run(dir string, tags, patterns []string) (*Facts, error) {
 			case m.lit != nil:
 				name(body, m.lit, at(m.pos), kind, "static", nil)
 			case m.f.Signature().Recv() != nil && types.IsInterface(m.f.Signature().Recv().Type()):
-				nameAbstract(body, m.f, at(m.pos), kind, nil)
+				nameAbstract(body, m.f, m.through, at(m.pos), kind, nil)
 			default:
 				target := prog.FuncValue(m.f.Origin())
 				if target == nil {
@@ -899,7 +964,7 @@ func Run(dir string, tags, patterns []string) (*Facts, error) {
 							use(callee, kind, via)
 						}
 					} else if !source {
-						nameAbstract(&body, cc.Method, pos, kind, once)
+						nameAbstract(&body, cc.Method, cc.Value.Type(), pos, kind, once)
 					}
 				}
 			}
@@ -939,7 +1004,7 @@ func Run(dir string, tags, patterns []string) (*Facts, error) {
 					case cc.IsInvoke():
 						body.Dynamic++
 						if !source {
-							nameAbstract(&body, cc.Method, at(instr.Pos()), "call", nil)
+							nameAbstract(&body, cc.Method, cc.Value.Type(), at(instr.Pos()), "call", nil)
 						}
 						// Two instances of one generic method both stand for
 						// it, and bodies that share an id are one function.
@@ -1004,7 +1069,17 @@ func Run(dir string, tags, patterns []string) (*Facts, error) {
 			}
 		}
 
-		keep(&body)
+		if err := keep(&body); err != nil {
+			return nil, err
+		}
+	}
+	if len(late) > 0 {
+		names := make([]string, 0, len(late))
+		for fn := range late {
+			names = append(names, fn.String())
+		}
+		sort.Strings(names)
+		return nil, fmt.Errorf("%d function(s) were found only after the search for the functions to record had ended, first: %q; the facts would depend on the order they are made in", len(names), names[0])
 	}
 	// The compiler builds nothing for a function without a name, which
 	// nobody can call. It is source of its package all the same, and has a
@@ -1021,11 +1096,13 @@ func Run(dir string, tags, patterns []string) (*Facts, error) {
 				if !ok {
 					return nil, fmt.Errorf("%s: the function %s has no record and no name to give it one", at(fd.Pos()), fd.Name.Name)
 				}
-				body := Function{ID: obj.FullName(), Pkg: pkg.PkgPath, At: at(fd.Name.Pos()), Uses: []Use{}, Unresolved: []Unresolved{}}
+				body := Function{ID: spell.declared(obj), Pkg: pkg.PkgPath, At: at(fd.Name.Pos()), Uses: []Use{}, Unresolved: []Unresolved{}}
 				if err := write(&body, read(pkg, []ast.Node{fd.Body}, nil)); err != nil {
 					return nil, err
 				}
-				keep(&body)
+				if err := keep(&body); err != nil {
+					return nil, err
+				}
 			}
 		}
 	}
@@ -1054,61 +1131,126 @@ func Run(dir string, tags, patterns []string) (*Facts, error) {
 	// also holds some of what a package does not export, which no source of
 	// another package can name: that is left out, so that a rule naming it
 	// is told so whatever the export data happens to hold.
-	declare := func(pkg *types.Package, all bool) {
+	aliased := map[string]string{}
+	declare := func(scope *types.Scope, all bool) {
 		list := func(m *types.Func, name string) {
 			if all || m.Exported() {
 				facts.Declared = append(facts.Declared, name)
 			}
 		}
-		scope := pkg.Scope()
 		for _, name := range scope.Names() {
 			switch obj := scope.Lookup(name).(type) {
 			case *types.Func:
-				list(obj, obj.FullName())
+				list(obj, spell.declared(obj))
 			case *types.TypeName:
-				// Another name for a type declares no method of its own.
+				// Another name for a type declares no method of its own. The
+				// source can name the methods of the type through it, and no
+				// use does: each is listed with the method as declared, for
+				// the type and for its pointer. A method that is not exported
+				// has a name only in its own package, which, when it is not
+				// that of the alias, cannot know the alias: the package of
+				// the alias imports it.
+				if obj.IsAlias() {
+					if alias, ok := obj.Type().(*types.Alias); ok && alias.TypeParams().Len() > 0 || !all && !obj.Exported() {
+						continue
+					}
+					target := types.Unalias(obj.Type())
+					receivers := map[string]types.Type{"": target}
+					if _, pointer := target.(*types.Pointer); !pointer && !types.IsInterface(target) {
+						receivers["*"] = types.NewPointer(target)
+					}
+					for star, recv := range receivers {
+						mset := types.NewMethodSet(recv)
+						for i := range mset.Len() {
+							if m := mset.At(i).Obj().(*types.Func); m.Exported() || all && m.Pkg() == obj.Pkg() {
+								aliased["("+star+spell.function(obj.Pkg().Path(), nil, nil, obj.Name())+")."+m.Name()] = spell.declared(m.Origin())
+							}
+						}
+					}
+					continue
+				}
 				named, ok := obj.Type().(*types.Named)
 				if !ok {
 					continue
 				}
 				for i := range named.NumMethods() {
-					list(named.Method(i), named.Method(i).FullName())
+					list(named.Method(i), spell.declared(named.Method(i)))
 				}
 				iface, ok := named.Underlying().(*types.Interface)
 				if !ok {
 					continue
 				}
 				for i := range iface.NumExplicitMethods() {
-					list(iface.ExplicitMethod(i), declared(iface.ExplicitMethod(i)))
+					list(iface.ExplicitMethod(i), spell.declared(iface.ExplicitMethod(i)))
 				}
 				// A method the interface has from one it embeds is named
-				// where it is declared, by a use and so by a rule.
+				// where it is declared, by a use and so by a rule. An
+				// embedded interface without a name declares it right there.
 				for i := range iface.NumMethods() {
 					m := iface.Method(i)
-					if _, ok := types.Unalias(m.Signature().Recv().Type()).(*types.Named); !ok || !all && !m.Exported() {
+					if !all && !m.Exported() {
 						continue
 					}
-					if through, as := "("+spelled(named)+")."+m.Name(), declared(m.Origin()); through != as {
+					if through, as := spell.function("", named, nil, m.Name()), spell.declared(m.Origin()); through != as {
 						facts.Embedded = append(facts.Embedded, Embedded{ID: through, StandsFor: as})
+						if _, ok := types.Unalias(m.Signature().Recv().Type()).(*types.Named); !ok {
+							list(m, as)
+						}
 					}
 				}
 			}
 		}
 	}
 	for _, pkg := range analyzed {
-		declare(pkg.Types, true)
+		declare(pkg.Types.Scope(), true)
+		// An interface without a name is in no scope: the source of the
+		// package writes it where it uses it, as the type of a parameter or
+		// as the constraint of a type parameter. Each of its methods can be
+		// used through it, those it has from an interface it embeds too.
+		// The interface that the declaration of a named type writes is that
+		// type's, and its methods are named through the type.
+		defined := map[ast.Expr]bool{}
+		for _, file := range pkg.Syntax {
+			ast.Inspect(file, func(n ast.Node) bool {
+				if spec, ok := n.(*ast.TypeSpec); ok && !spec.Assign.IsValid() {
+					defined[ast.Unparen(spec.Type)] = true
+				}
+				return true
+			})
+		}
+		for expr, tv := range pkg.TypesInfo.Types {
+			if _, ok := expr.(*ast.InterfaceType); !ok || !tv.IsType() || defined[expr] {
+				continue
+			}
+			if iface, ok := tv.Type.(*types.Interface); ok {
+				for i := range iface.NumMethods() {
+					facts.Declared = append(facts.Declared, spell.function("", iface, nil, iface.Method(i).Name()))
+				}
+			}
+		}
 	}
 	packages.Visit(roots, nil, func(p *packages.Package) {
 		if p.Types != nil {
-			declare(p.Types, false)
+			declare(p.Types.Scope(), false)
 		}
 	})
+	// No package declares the builtin interface error, which every package
+	// can name.
+	declare(types.Universe, true)
 	sort.Strings(facts.Declared)
 	facts.Declared = slices.Compact(facts.Declared)
 	slices.SortFunc(facts.Embedded, func(a, b Embedded) int {
 		return cmp.Or(strings.Compare(a.ID, b.ID), strings.Compare(a.StandsFor, b.StandsFor))
 	})
 	facts.Embedded = slices.Compact(facts.Embedded)
+	for id, as := range aliased {
+		facts.Aliases = append(facts.Aliases, Alias{ID: id, StandsFor: as})
+	}
+	slices.SortFunc(facts.Aliases, func(a, b Alias) int { return strings.Compare(a.ID, b.ID) })
+	// A name that could not be written is found out before any facts are.
+	if spell.err != nil {
+		return nil, spell.err
+	}
 
 	for _, p := range pkgs {
 		for _, file := range p.Syntax {

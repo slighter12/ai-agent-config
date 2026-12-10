@@ -4,6 +4,7 @@ package lint
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,6 +16,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 )
 
 // The facts are of format 3; rules and baselines are still of format 1.
@@ -63,14 +66,21 @@ type facts struct {
 	// Unrecorded are the functions that uses name and no record describes,
 	// each with the package it belongs to.
 	Unrecorded []unrecorded `json:"unrecorded"`
-	// Declared are the functions that the analyzed packages and the
-	// packages they can import declare, used or not: a rule may name one
-	// that nothing uses.
+	// Declared are the functions that exist to be named, used or not: those
+	// the analyzed packages declare, and those with an exported name that
+	// the other loaded packages declare. A rule may name one that nothing
+	// uses.
 	Declared []string `json:"declared"`
-	// Embedded are the methods that interfaces have from the interfaces
-	// they embed, each with the method as declared, which a use names.
+	// Embedded are the methods that the interfaces those packages declare
+	// by name have from the interfaces they embed, each with the method as
+	// declared, which a use names. Of a package that was not analyzed, only
+	// methods with an exported name are listed.
 	Embedded []embedded `json:"embedded"`
-	Allows   []allow    `json:"allows"`
+	// Aliases are the names that the source can give a method through
+	// another name of its type, each with the method as declared, which is
+	// the name the facts use.
+	Aliases []embedded `json:"aliases"`
+	Allows  []allow    `json:"allows"`
 }
 
 type embedded struct {
@@ -220,6 +230,11 @@ func check(opts Options) (findings []finding, notes []string, err error) {
 	if fc.Format != factsFormat || rf.Format != format {
 		return nil, nil, fmt.Errorf("unsupported format: facts %d (want %d), rules %d (want %d)", fc.Format, factsFormat, rf.Format, format)
 	}
+	// A file without a rule checks nothing: it would pass like one whose
+	// rules all hold.
+	if len(rf.Rules) == 0 {
+		return nil, nil, errors.New("rules: the file holds no rule")
+	}
 	var base baseline
 	baseExists := true
 	if err := load(opts.BaselinePath, &base); errors.Is(err, fs.ErrNotExist) {
@@ -253,6 +268,11 @@ func check(opts Options) (findings []finding, notes []string, err error) {
 			if !slices.Contains(vias, u.Via) {
 				return nil, nil, fmt.Errorf("facts: %s uses %q via %q, which is no kind of use factlint knows", f.ID, u.Target, u.Via)
 			}
+			// A use is a call or a reference; facts that say anything else
+			// are not the facts this factlint reads.
+			if u.Kind != "call" && u.Kind != "ref" {
+				return nil, nil, fmt.Errorf("facts: %s uses %q as a %q, which is neither a call nor a ref", f.ID, u.Target, u.Kind)
+			}
 			known[u.Target] = true
 		}
 	}
@@ -270,8 +290,60 @@ func check(opts Options) (findings []finding, notes []string, err error) {
 	for _, p := range fc.Packages {
 		analyzed[p] = true
 	}
+	declared := map[string]bool{}
 	for _, id := range fc.Declared {
 		known[id] = true
+		declared[id] = true
+	}
+	// writes holds the names that the source of some function writes a use
+	// of. A body the compiler makes for an instance of a generic function
+	// writes, at a place of the generic body, the interface over a type
+	// argument where the source writes it over the type parameter:
+	// instanced says, for such a name that no source writes, what the
+	// generic body writes there instead. It is worked out when a rule needs
+	// it.
+	writes := map[string]bool{}
+	for i := range fc.Functions {
+		if f := &fc.Functions[i]; f.Pkg != "" {
+			for _, u := range f.Uses {
+				if written(u) {
+					writes[u.Target] = true
+				}
+			}
+		}
+	}
+	var instancedOf map[string][]string
+	instanced := func(id string) []string {
+		if instancedOf == nil {
+			instancedOf = map[string][]string{}
+			at := map[string]map[string][]use{}
+			for i := range fc.Functions {
+				f := &fc.Functions[i]
+				origin := byID[f.StandsFor]
+				if f.Pkg != "" || origin == nil {
+					continue
+				}
+				if at[origin.ID] == nil {
+					at[origin.ID] = map[string][]use{}
+					for _, u := range origin.Uses {
+						if written(u) && u.At != "" {
+							at[origin.ID][u.At] = append(at[origin.ID][u.At], u)
+						}
+					}
+				}
+				for _, u := range f.Uses {
+					if !written(u) || writes[u.Target] {
+						continue
+					}
+					for _, o := range at[origin.ID][u.At] {
+						if o.Via == u.Via && o.Target != u.Target && !slices.Contains(instancedOf[u.Target], o.Target) {
+							instancedOf[u.Target] = append(instancedOf[u.Target], o.Target)
+						}
+					}
+				}
+			}
+		}
+		return instancedOf[id]
 	}
 	pkgOf := map[string]string{}
 	instanceOf := map[string]string{}
@@ -313,6 +385,45 @@ func check(opts Options) (findings []finding, notes []string, err error) {
 		}
 	}
 
+	// A rule that names what the facts do not hold is an error. The source
+	// can name a method through an alias of its type, and the facts never
+	// do: the error then says which name to write. Any other name is
+	// answered with the names of its kind in the facts that are most like
+	// it, which is how a rule finds the one spelling the facts have for an
+	// interface without a name.
+	aliases := map[string]string{}
+	for _, a := range fc.Aliases {
+		aliases[a.ID] = a.StandsFor
+	}
+	missing := func(rule, what, id, problem string, among func(yield func(string) bool)) error {
+		if as, ok := aliases[id]; ok {
+			return fmt.Errorf("rule %q: %s %q names a method through an alias of its type, and the facts name a method by the type itself; name %q", rule, what, id, as)
+		}
+		if near := nearest(id, among); len(near) > 0 {
+			problem += "; the names most like it in the facts: " + strings.Join(near, ", ")
+		}
+		return fmt.Errorf("rule %q: %s %q %s", rule, what, id, problem)
+	}
+	// A name is offered for a target only if every kind of rule takes it:
+	// no function the compiler makes, and no name that only the bodies it
+	// makes write.
+	targets := func(yield func(string) bool) {
+		for id := range known {
+			rec := byID[id]
+			takes := rec != nil && rec.Pkg != "" || rec == nil && instanceOf[id] == "" && (writes[id] || declared[id] && len(instanced(id)) == 0)
+			if takes && !yield(id) {
+				return
+			}
+		}
+	}
+	records := func(yield func(string) bool) {
+		for i := range fc.Functions {
+			if !yield(fc.Functions[i].ID) {
+				return
+			}
+		}
+	}
+
 	ruleIDs := map[string]bool{}
 	var violations, unresolvedSites []site
 	for _, r := range rf.Rules {
@@ -343,7 +454,7 @@ func check(opts Options) (findings []finding, notes []string, err error) {
 					return nil, nil, fmt.Errorf("rule %q: target %q is the method of an interface that has it from an interface it embeds; a use names the method where it is declared, so the rule could never fail; name %q", r.ID, r.Target, m.StandsFor)
 				}
 			}
-			return nil, nil, fmt.Errorf("rule %q: target %q is not in the facts; if it was renamed or removed, update the rule", r.ID, r.Target)
+			return nil, nil, missing(r.ID, "target", r.Target, "is not in the facts; if it was renamed or removed, update the rule", targets)
 		}
 
 		// The kinds that keep to what the source writes can never find a use
@@ -360,6 +471,16 @@ func check(opts Options) (findings []finding, notes []string, err error) {
 				name = strconv.Quote(standsFor) + ", which it stands for"
 			}
 			return nil, nil, fmt.Errorf("rule %q: target %q is a function the compiler makes, which no source names, so the rule could never fail; name %s", r.ID, r.Target, name)
+		}
+		// So can they never find a use that only those bodies write: the
+		// generic body writes another name at that place.
+		if r.Kind != "forbid-reach" && !writes[r.Target] && len(instanced(r.Target)) > 0 {
+			var names []string
+			for _, name := range instanced(r.Target) {
+				names = append(names, strconv.Quote(name))
+			}
+			slices.Sort(names)
+			return nil, nil, fmt.Errorf("rule %q: target %q is named only by the bodies the compiler makes for the instances of a generic function, which no source writes; name %s, which the generic function writes there", r.ID, r.Target, strings.Join(names, " or "))
 		}
 
 		if r.Kind == "forbid-use" {
@@ -393,13 +514,23 @@ func check(opts Options) (findings []finding, notes []string, err error) {
 				}
 			}
 			if !matched {
-				return nil, nil, fmt.Errorf("rule %q: %s %q matches no function in the facts; if it was renamed or removed, update the rule", r.ID, what, scope)
+				among := records
+				if r.Function == "" {
+					among = func(yield func(string) bool) {
+						for i := range fc.Functions {
+							if pkg := fc.Functions[i].Pkg; pkg != "" && !yield(pkg) {
+								return
+							}
+						}
+					}
+				}
+				return nil, nil, missing(r.ID, what, scope, "matches no function in the facts; if it was renamed or removed, update the rule", among)
 			}
 			continue
 		}
 
 		if byID[r.Entry] == nil {
-			return nil, nil, fmt.Errorf("rule %q: entry %q is not in the facts; if it was renamed or removed, update the rule", r.ID, r.Entry)
+			return nil, nil, missing(r.ID, "entry", r.Entry, "is not in the facts; if it was renamed or removed, update the rule", records)
 		}
 		// forbid-reach follows every use. forbid-static-reach follows only
 		// what the source writes and the instances of a generic function,
@@ -572,6 +703,79 @@ func ratchet(what string, sites []site, old []baselineEntry, oldExists bool, nex
 		}
 	}
 	return findings
+}
+
+// nearest returns, quoted, the three names among the given ones that are
+// most like id, the nearest first. How far a name is from id is the number
+// of characters that one of the two has and the other has not, wherever
+// they stand: the same parts in another order, as in an interface that
+// lists its methods another way, are no distance at all. A name further
+// away than half the length of id is not like it. A name that is id but
+// for the paths that the names not exported of an interface or a struct
+// are written with is like it however long the paths are, and when there
+// are such names, only they are.
+func nearest(id string, among func(yield func(string) bool)) []string {
+	var has [256]int
+	for i := range len(id) {
+		has[id[i]]++
+	}
+	far := map[string]int{}
+	var names, unqualified []string
+	for name := range among {
+		if _, seen := far[name]; seen {
+			continue
+		}
+		left, distance := has, 0
+		for i := range len(name) {
+			if left[name[i]]--; left[name[i]] < 0 {
+				distance++
+			}
+		}
+		for _, n := range left {
+			distance += max(n, 0)
+		}
+		if far[name] = distance; 2*distance <= len(id) {
+			names = append(names, name)
+		}
+		if name != id && bare(name) == bare(id) {
+			unqualified = append(unqualified, name)
+		}
+	}
+	if len(unqualified) > 0 {
+		names = unqualified
+	}
+	slices.SortFunc(names, func(a, b string) int {
+		return cmp.Or(far[a]-far[b], strings.Compare(a, b))
+	})
+	names = names[:min(len(names), 3)]
+	for i, name := range names {
+		names[i] = strconv.Quote(name)
+	}
+	return names
+}
+
+// bare writes id with each member of an interface or a struct, which
+// starts after "{" or "; ", without the path of its package when its name
+// is not exported.
+func bare(id string) string {
+	var out strings.Builder
+	for i := 0; i < len(id); i++ {
+		if i > 0 && id[i-1] == '{' || strings.HasSuffix(id[:i], "; ") {
+			member := id[i:]
+			if end := strings.IndexAny(member, "( ;}"); end >= 0 {
+				member = member[:end]
+			}
+			if dot := strings.LastIndexByte(member, '.'); dot >= 0 {
+				if r, _ := utf8.DecodeRuneInString(member[dot+1:]); !unicode.IsUpper(r) {
+					out.WriteString(member[dot+1:])
+					i += len(member) - 1
+					continue
+				}
+			}
+		}
+		out.WriteByte(id[i])
+	}
+	return out.String()
 }
 
 // where picks the best location for a finding: compiler-generated code has

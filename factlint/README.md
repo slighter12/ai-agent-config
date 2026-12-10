@@ -99,15 +99,133 @@ the generic function as `stands_for`. An `unresolved` entry that stands
 for a use of a function without a body names that function as its `target`.
 `declared` lists every function that exists to be named, used or not: the
 functions and methods the analyzed packages declare, the ones every other
-loaded package (each package they import, directly or not) exports, and the
-methods of the interfaces among them. A rule may name any of them. Of a
-package that is not analyzed, only functions and methods with an exported
-name are listed, whatever the type of a method: no source of another
-package can name the others.
-`embedded` lists every method that an interface among those has from an
-interface it embeds, named through the interface that has it (`id`), with
-the method as the embedded interface declares it (`stands_for`). A use
-names the latter, so the former is no target; the list is there to say so.
+loaded package (each package they import, directly or not) exports, the
+methods of the interfaces among them, the methods of the interfaces without
+a name that the source of an analyzed package writes, and `(error).Error`,
+the method of the builtin interface `error`, which no package declares. A
+rule may name any of them. Of a package that is not analyzed, only
+functions and methods with an exported name are listed, whatever the type
+of a method: no source of another package can name the others.
+`embedded` lists the methods that an interface has from an interface it
+embeds, named through the interface that has it (`id`), with the method as
+the embedded interface declares it (`stands_for`). A use names the latter,
+so the former is no target; the list is there to say so. It holds the
+interfaces that the loaded packages declare by name, and of a package that
+is not analyzed only the methods with an exported name; an interface
+without a name is not listed for what it embeds.
+`aliases` lists the methods that the source can name through an alias of
+their type and that no id names that way (`id`), each with the method as
+the facts name it (`stands_for`): with `type A = T`, `(pkg.A).M` and
+`(*pkg.A).M` stand for `(pkg.T).M`. It holds the aliases that the loaded
+packages declare at package level, for the type and for its pointer; of a
+package that is not analyzed only the exported aliases and methods, and no
+generic alias. `factlint` uses the list only to say which name a rule
+should have written.
+
+**How an id writes a type.**
+
+Every id is written in one place of the front-end (`speller`, in
+`frontend-go/internal/extract/spell.go`), so that the records, the uses and
+the lists cannot disagree. One type has one spelling, however the source
+writes it, and two types that differ have two:
+
+- An alias is never written, the type it names is: with `type A = T`, the
+  method declared as `func (A) M()` is `(pkg.T).M`, an instance over `A` is
+  `pkg.F[pkg.T]`. `byte` is `uint8`, `rune` is `int32`, and the interface
+  without a method is `any`, also where the source writes `interface{}`.
+- A named type is written with the import path of its package and its type
+  arguments: `pkg.T`, `pkg.G[int]`.
+- A function type is written without the names of its parameters and
+  results: `func(int, ...string) (bool, error)`.
+- A struct is written with the names, types and tags of its fields:
+  `struct{A int "json:\"a\""}`. The name of a field that is not exported
+  is written with the path of its package, `struct{pkg.a int}`, since it is
+  another name in each package. An embedded field is written as its type
+  alone, `struct{pkg.T}`; when an alias gives the field another name than
+  the type has, or the name is not exported and of another package than
+  the type, it is written `name = type`: `struct{A = pkg.T}`.
+- An interface without a name is written from what it is, not from how the
+  source writes it: all its methods in the order of their names, those it
+  has from an interface it embeds written out with the others; then
+  `comparable` if it holds only comparable types; then the types of its
+  type set, sorted and joined with ` | `, without a term that another one
+  holds. Parts are joined with `; `: `interface{M(); N()}`,
+  `interface{M(); ~int | string}`, `interface{Read([]uint8) (int, error);
+  X()}` for `interface{ X(); io.Reader }`. The name of a method that is
+  not exported has the path of its package, `interface{pkg.m()}`. An
+  interface that no type satisfies has `<none>` for its type set.
+- A type parameter is written by its name alone only where the id names
+  what declares it: in the receiver of a method of a generic type,
+  `(*pkg.T[E]).M`, and in a generic interface, `(pkg.I[E]).M`. Everywhere
+  else it is written with the function, method, type or generic alias that
+  declares it: `pkg.F.T` for the `T` of `func F[T any]`, `pkg.T.E`,
+  `pkg.T.M.E`, and `pkg.A.T` for the `T` of `type A[T any] = ...`. That is
+  the one place where an id writes the name of an alias: it says whose
+  type parameter it is, and stands for no type. So the interface
+  `interface{ Get() T }` written in two generic functions `F` and `G` is
+  two names, `(interface{Get() pkg.F.T}).Get` and
+  `(interface{Get() pkg.G.T}).Get`: they are two types. With
+  `type Getter[T any] = interface{ Get() T }`, the method is declared as
+  `(interface{Get() pkg.Getter.T}).Get`, and a call of `Get` on a
+  `Getter[int]` is a use of `(interface{Get() int}).Get` and, as for the
+  field of a generic type, of the method as declared,
+  `(interface{Get() pkg.Getter.T}).Get`.
+
+A type that a function declares is written as one that the package
+declares, `pkg.name`: nothing short of a position tells them apart. So
+`pkg.T` stands for the package-level type `T` and for every type `T`
+declared inside a function of the package, and a type declared inside a
+generic function, which is another type in each instance of the function,
+is `pkg.T` in all of them. Bodies whose ids come out alike for that reason,
+such as the methods that the types `T` of two functions have from what they
+embed, or the instances `pkg.G[pkg.T]` of a generic function over two of
+them, share a record (see below). The record keeps the uses and unresolved
+calls of every body it stands for, so no finding is lost; a rule that names
+such an id, as its target, entry or function, matches what all of those
+bodies do, those of the types it did not mean included.
+
+The front-end fails, rather than write facts, when it meets a type it
+cannot write, a compiler-made function whose name it cannot take apart, a
+type parameter whose declaration it cannot find, or one type that came out
+with two spellings.
+
+The method of an interface without a name (an interface literal such as the
+type of a parameter, one that a named interface embeds, the constraint a
+type parameter list writes out) is named through the interface as written
+above: `(interface{M()}).M`, `(interface{M(); N()}).M`,
+`(interface{M(); ~int}).M`. Identical interfaces are one type and have one
+name, in whichever package and in whichever order they are written:
+`interface{ N(); M() }`, `interface{ M(); N() }` and an interface that
+embeds one of them are all `interface{M(); N()}`. Two that differ are two
+names; the interfaces `interface{ m() }` of two packages differ, and are
+`interface{a.m()}` and `interface{b.m()}`. A use of a method through a
+value of such an interface names the method through it, with all its
+methods written out, and also where the method is declared: a call of
+`Read` on an `interface{ X(); io.Reader }` is a use of
+`(interface{Read([]uint8) (int, error); X()}).Read` and of
+`(io.Reader).Read`. In the generic body, an interface written over a type
+parameter is named with the type parameter,
+`(interface{Get() pkg.F.T}).Get`; an instance of the body names the
+interface over its type argument, `(interface{Get() int}).Get`, and only
+that. No source writes the latter there, so a rule names the former.
+
+A rule need not work the spelling out by hand. `declared` lists the name of
+every method of every interface without a name that the analyzed source
+writes, so the spelling of each is in the facts:
+
+```sh
+jq -r '.declared[] | select(startswith("(interface{"))' facts.json
+```
+
+A rule that names such a method another way is an error (exit 2) that
+quotes up to three names in the facts that are most like it, of those a
+rule may name. For methods in another order, a parameter written with its
+name, or `byte` for `uint8`, the spelling to use is among them. For a
+method or field whose name is not exported, written without the path of
+its package, the names quoted are those that differ only by such paths,
+however long. For an interface written with the interface it embeds,
+`(interface{X(); io.Reader}).X`, the names quoted may all be those of other
+interfaces: take the name from `declared`.
 
 A position (`at`) is `file:line:column`, where the code is written; the Go
 front-end ignores `//line` directives. A call is at its opening parenthesis,
@@ -126,24 +244,38 @@ function on one line are two entries, so a baseline counts both. One place
 in the source is one use of each function it names, though: no record holds
 the same use (`target`, `kind`, `via`) twice at one position.
 
-Every record has its own `id`, and the facts are the same bytes on every run
-over the same code. A declared function has its plain name, such as
-`pkg.F`, `(*pkg.T).M`, or `pkg.F$1` for the first function literal in `F`,
-and a rule names it that way. A function without a name (`func _()`), for
+Every record has its own `id`. The facts are meant to be the same bytes on
+every run over the same code: no id depends on which of several aliases the
+compiler happens to hold for a type, which differs from run to run, and a
+test runs the front-end eight times over the fixtures, among them those
+that showed such a difference. That is tested, not proven. A declared function has its plain
+name, such as `pkg.F`, `(*pkg.T).M`, or `pkg.F$1` for the first function
+literal in `F`, and a rule names it that way; a method declared through an
+alias, `func (A) M()` with `type A = T`, is `(pkg.T).M`, and the functions
+the compiler makes for its value are `(pkg.T).M$bound` and
+`(pkg.T).M$thunk`. A function without a name (`func _()`), for
 which the compiler builds nothing, has a record as `pkg._`, which holds what
-all such functions of the package write, their function literals included. The Go compiler also makes functions of its
-own, and some print like a declared one: the wrapper that gives a type the
-unexported method of an embedded type from another package, next to a method
-of that name the type declares itself, and the wrapper through which a
-generic body calls a method of a generic type. Such a function says what it
-is after the name, as in `(*pkg.U).m [wrapper for func (*other.T).m()]`.
+all such functions of the package write, their function literals included.
+The Go compiler also makes functions of its own, and one kind is named like
+a declared method: the wrapper that gives a type the unexported method of
+an embedded type from another package, next to a method of that name the
+type declares itself. The declared method keeps the plain name, and the
+wrapper says what it is after the name, as in
+`(*pkg.U).m [wrapper for func (*other.T).m()]`, with the types written as
+in every id. Which functions share a name is decided on the ids as they are
+finally written, so a declared function is never one record with a
+function the compiler makes. The wrapper through which a generic body calls
+a method of a generic type needs no such mark: its receiver holds the type
+parameter of the calling function, `(*pkg.S[pkg.F.T]).next`, which no
+declared method does.
 Compiler-made functions that are one thing built several times share one
-record. So do all bodies whose ids print alike: the instances of a generic
-function over two types of one name, each local to a function, are one
-record that holds the uses and unresolved calls of both. What the bodies
+record. So do the bodies whose ids are written alike: the instances of a
+generic function over two types of one name, each local to a function, are
+one record that holds the uses and unresolved calls of both. What the bodies
 have in common is held once, and `dynamic_calls` and `reflective_calls` are
 those of the body with the most, not the sum: the bodies are the same code
-built again.
+built again. Bodies that share an id and differ in `pkg`, `parent` or
+`stands_for` are an error of the front-end.
 
 The Go front-end adds uses that no call expression spells out:
 
@@ -163,9 +295,18 @@ The Go front-end adds uses that no call expression spells out:
   `fmt`, `encoding/json`, and `text/template` come to call a method of a
   field's value. Methods that stay inside a dependency are left out;
 - a use of an instance of a generic function is also a use of the generic
-  function, so a rule names `pkg.F` or `(*pkg.T[E]).M` with the type
-  parameters as declared, not `pkg.F[int]`; and the generic function uses
-  each of its instances (`via: instance`). The method of a generic
+  function, so a rule names `pkg.F` or `(*pkg.T[E]).M`, not `pkg.F[int]`;
+  and the generic function uses each of its instances (`via: instance`).
+  An instance over a type parameter of the function that uses it is
+  written with that parameter's declaration, `pkg.F[pkg.Caller.U]`.
+  The id of a method of a generic type has the type parameters by the
+  names the method's receiver writes, which need not be those of the type
+  declaration: with `type Pair[K, V any]`, the method
+  `func (p Pair[A, B]) Get()` is `(pkg.Pair[A, B]).Get`, and a receiver
+  that writes `_` gives `(pkg.Pair[_, _]).Get`. The methods of a generic
+  interface have the names the interface declares. The function the
+  compiler makes to call a generic function with the type parameters of
+  the caller is no instance: it only calls the generic function. The method of a generic
   interface is named the same way: a use of `(pkg.I[int]).M` is also a use
   of `(pkg.I[E]).M`. In a generic body, an interface over a type parameter
   of that body (`pkg.I[Y]`) is no instance, and a use of its method is one
@@ -232,12 +373,20 @@ function is not what it calls.
   methods that implement it: to forbid the call, name the method of the
   interface, `(pkg.Iface).Method`, as `target`.
 - A use of an instance of a generic function is a use of the generic
-  function: name `pkg.F`, `(*pkg.T[E]).M`, or `(pkg.I[E]).M` for the method
-  of a generic interface, with the type parameters as declared; that names
-  every instance. The body of a generic function counts once, as written,
+  function: name `pkg.F`, `(*pkg.T[E]).M` with the type parameters as the
+  method's receiver writes them, or `(pkg.I[E]).M` for the method of a
+  generic interface, with those the interface declares; that names every
+  instance. The body of a generic function counts once, as written,
   however many instances it has. The method of one instance of a generic
   interface, `(pkg.I[int]).M`, can be named too, but only while something
-  uses it; after that the rule is an error.
+  uses it; after that the rule is an error. A name that only the instances
+  of a generic body use, which the compiler makes, is an error too, that
+  names what the generic body writes at that place: `(pkg.I[E]).M` for
+  `(pkg.I[int]).M`, `(interface{Get() pkg.F.T}).Get` for
+  `(interface{Get() int}).Get`; unless the source of some function writes a
+  use of that name as well. No source writes the former name there, so a
+  `forbid-use` rule on it could never fail. The same holds for
+  `forbid-static-reach`.
 - A method is named as declared: `(pkg.T).M`, whichever type it is used
   through. A target that names a function the compiler makes is an error
   that says which declared function to name: `(*pkg.T).M` for a method
@@ -252,6 +401,28 @@ function is not what it calls.
   it is declared: `(pkg.I).M` for a call through an interface that embeds
   `I`. A target that names it through the embedding interface is an error,
   for every kind of rule, that says which method to name.
+- The method of an interface without a name is named through the
+  interface in the one spelling the facts have for it,
+  `(interface{M(); N()}).M`; see "How an id writes a type". A rule on that
+  name sees the uses written through a value of that interface, in
+  whichever package and however it is written there. A method that the
+  interface has from a named interface it embeds is also named where it is
+  declared, `(io.Reader).Read`, which sees the uses through every
+  interface that has the method from there. A method that a named
+  interface has from an interface without a name is named through the
+  latter, and through the named interface it is the same error as above.
+- A name that is not in the facts is an error that helps: a method named
+  through an alias of its type, `(pkg.A).M`, is answered with the id to
+  write, `(pkg.T).M`; any other name with the names of its kind in the
+  facts that are most like it, up to three. A target is offered only a name
+  that every kind of rule takes: no function the compiler makes, and no
+  name that only the bodies it makes use.
+- `(error).Error` is the call of `Error`, or its method value, through the
+  builtin interface `error` or an interface that embeds it. A rule on it
+  does not see a call on a type that is an error, and a rule on the method
+  of such a type, `(pkg.MyErr).Error`, sees only the uses written on that
+  type: which type the value in an `error` has is not known to these
+  kinds.
 - A `function` scope holds everything written between the function's
   braces: its function literals, the literals inside those, and the bodies
   of its loops over iterator functions.
@@ -268,7 +439,7 @@ on standard error says how much the search left out, and changes no exit
 code:
 
 ```
-factlint: note: worker-server-no-body-capture: searched 75 function(s) from radar/internal/delivery/worker.NewServer and did not follow 29 call(s) through an interface or a function value, 0 use(s) of a function without a Go body, and 0 reflective call(s); what those run is not checked
+factlint: note: <rule>: searched <n> function(s) from <entry> and did not follow <n> call(s) through an interface or a function value, <n> use(s) of a function without a Go body, and <n> reflective call(s); what those run is not checked
 ```
 
 The functions searched are records: the entry and the declared functions
@@ -279,7 +450,9 @@ counts are those of the functions searched. A generic function that has
 instances is not counted: each instance searched makes its calls over
 again, a call through the constraint of a type parameter as a call of the
 method the type argument has, and is counted instead, so a call in a
-generic body counts once for each instance.
+generic body counts once for each instance. A generic function that has
+none, such as one that is only called with the type parameters of its
+caller, is counted itself.
 
 Neither kind sees an indirect route: a function that reaches `target` only
 through an interface, or through a callback that some other code
@@ -347,9 +520,12 @@ is a finding.
   declared.
 - A `forbid-use` or `forbid-static-reach` rule whose `target` is a function
   the compiler makes is an error, whether it has a record or is an instance
-  of a dependency's generic function.
+  of a dependency's generic function. So is one whose `target` only the
+  instances of a generic body use, where the generic body writes another
+  name, and no source writes it.
 - A rule of an unknown kind, with an unknown field, without a field its kind
-  needs, or with a field of another kind is an error.
+  needs, or with a field of another kind is an error. So is a rules file
+  that holds no rule: it would pass like one whose rules all hold.
 - For `forbid-reach`, an unresolved call reachable from the rule's entry is
   a finding, because the rule cannot be proven past it.
 - Every rule kind refuses facts whose precision is not `typed`.
@@ -357,7 +533,19 @@ is a finding.
   an error.
 - Facts of another format, or with a `via` that is not listed above, are an
   error: a kind of use that is not known would pass for one the source does
-  not write.
+  not write. So are facts with a use whose `kind` is neither `call` nor
+  `ref`. No rule tells the two apart: a call and a reference are both
+  uses.
+- The Go front-end fails when it finds a function to record only after it
+  has settled which functions there are; the facts would otherwise depend
+  on the order in which it makes the records. No valid program is known to
+  get there: the check guards against a compiler change.
+- The Go front-end fails when an id cannot be written by its rules, or when
+  two bodies that would share a record are not the same thing; see "How an
+  id writes a type".
+- A rule that names a method through an alias of its type is an error that
+  names the id to write. `factlint` takes `aliases` from the front-end as
+  it does `declared`.
 - The Go front-end refuses a module with load or type errors.
 - A call to a function of the analyzed packages that has no Go body
   (assembly, `//go:linkname`) is unresolved.
@@ -375,7 +563,8 @@ is a finding.
   with none, passes for one that has no record by right.
 - What `factlint` takes from the front-end without a check of its own:
   `pkg`, `parent` and `stands_for` of a record, the `pkg` and `stands_for`
-  of an `unrecorded` function, and the lists `declared` and `embedded`. It
+  of an `unrecorded` function, and the lists `declared`, `embedded` and
+  `aliases`. It
   checks only that every `parent` has a record. They decide which records
   are in the scope of a `forbid-use` rule, which targets exist, and which
   are functions the compiler makes; a front-end bug in them is not detected
@@ -409,9 +598,15 @@ is a finding.
   entry must not reach X" rule therefore reports paths that never run.
 - Facts for very large programs are large, mostly because a conversion of a
   large struct to an interface references every method reflection can reach
-  in it. The Kubernetes apiserver gives about 3 GB of facts, with a peak of
-  about 7 GB of memory in the front-end and 11 GB in `factlint`, and hundreds
-  of unresolved calls that any rule rooted at `main` must baseline.
+  in it. The Kubernetes apiserver gives about 3.6 GB of facts; the front-end
+  takes about 80 seconds and 9.5 GB of memory, and `factlint` about 30
+  seconds and 13 GB for one rule of any kind, because it loads all facts
+  whatever the rule. A `forbid-reach` rule rooted at `main` must baseline
+  666 unresolved calls (measured before ids wrote type parameters and
+  struct fields in full). Prometheus gives 68 MB of facts in 6 seconds and
+  1.6 GB; `factlint` takes under a second and 0.35 GB. The `aliases` list
+  is small: 638 entries and 0.1 MB of Caddy's 42 MB, 1,124 entries for
+  Prometheus.
 - Code that a dependency calls back is reachable only from the function that
   hands it over: a function value where its value is taken, a method where
   its receiver, or a value that holds it, is converted to an interface. A

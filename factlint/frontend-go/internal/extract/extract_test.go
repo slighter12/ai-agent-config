@@ -388,9 +388,11 @@ func TestRunGivesCompilerMadeBodiesTheirOwnID(t *testing.T) {
 	for _, c := range []struct{ declared, at, made, wraps string }{
 		// U declares m and also gets, by embedding, the m of another package.
 		{"(*cases/promoted.U).m", "promoted/promoted.go:12:11", "(*cases/promoted.U).m [wrapper for func (*cases/promoted/inner.T).m()]", "(*cases/promoted/inner.T).m"},
-		// A generic body calls the method through a wrapper of the same name.
-		{"(*cases/wrapped.S[T]).next", "wrapped/wrapped.go:5:16", "(*cases/wrapped.S[T]).next [instantiation wrapper of next]", "(*cases/wrapped.S[T]).next"},
-		{"(cases/wrapped.Set[T]).Len", "wrapped/wrapped.go:18:17", "(cases/wrapped.Set[T]).Len [instantiation wrapper of Len]", "(cases/wrapped.Set[T]).Len"},
+		// A generic body calls the method through a wrapper for the type
+		// over its own type parameter, which is not that of the method.
+		{"(*cases/wrapped.S[T]).next", "wrapped/wrapped.go:5:16", "(*cases/wrapped.S[cases/wrapped.stream.T]).next", "(*cases/wrapped.S[T]).next"},
+		{"(cases/wrapped.Set[T]).Len", "wrapped/wrapped.go:18:17", "(cases/wrapped.Set[cases/wrapped.Wrap.T]).Len", "(cases/wrapped.Set[T]).Len"},
+		{"(cases/wrapped.Set[T]).Len", "wrapped/wrapped.go:18:17", "(cases/wrapped.Set[cases/wrapped.Set.Bigger.T]).Len", "(cases/wrapped.Set[T]).Len"},
 	} {
 		declared := byID[c.declared]
 		if declared.At != c.at || hasUse(declared, Use{c.wraps, "", "call", "static"}) {
@@ -406,12 +408,19 @@ func TestRunGivesCompilerMadeBodiesTheirOwnID(t *testing.T) {
 	if reaches(byID, "(*cases/promoted/inner.T).Run", "cases/mw.CaptureBody") {
 		t.Error("inner's m, promoted to U, is linked to the m that U declares")
 	}
-	// Wrap and WrapAgain each make a wrapper; the method names it once.
-	if got := usesOf(byID["(cases/wrapped.Set[T]).Len"], "(cases/wrapped.Set[T]).Len [instantiation wrapper of Len]"); len(got) != 1 {
-		t.Errorf("Set[T].Len uses its wrapper %d times, want once", len(got))
+	// Wrap and WrapAgain each make a wrapper, which is no instance of the
+	// method: the method does not name it.
+	for _, u := range byID["(cases/wrapped.Set[T]).Len"].Uses {
+		if u.Via == "instance" && u.Target != "(cases/wrapped.Set[int]).Len" {
+			t.Errorf("Set[T].Len has the instance %s, want none but that over int", u.Target)
+		}
 	}
 	// Two types of one name, each local to a function, give Each two
-	// instances of one name; their record holds the calls of both.
+	// instances of one name, which Each names once; their record holds the
+	// calls of both.
+	if got := usesOf(byID["cases/generic.Each"], "cases/generic.Each[cases/generic.local]"); len(got) != 1 {
+		t.Errorf("Each uses its instance over local %d times, want once", len(got))
+	}
 	merged := byID["cases/generic.Each[cases/generic.local]"]
 	for _, embedded := range []string{"doer", "idle"} {
 		want := Use{"(cases/generic." + embedded + ").Do", "generic/generic.go:27:43", "call", "static"}
@@ -493,7 +502,7 @@ func TestRunKeepsWrappersApartFromDependencyMethods(t *testing.T) {
 	if rec, ok := byID[method]; ok {
 		t.Errorf("a function of a dependency has a record: %+v", rec)
 	}
-	wrapper := method + " [instantiation wrapper of Load]"
+	const wrapper = "(*sync/atomic.Pointer[cases/generic.Loaded.T]).Load"
 	if !hasUse(byID[wrapper], Use{method, "", "call", "static"}) {
 		t.Errorf("%s: want a record that calls %s\ngot: %+v", wrapper, method, byID[wrapper])
 	}
@@ -557,8 +566,8 @@ func TestRunRejectsABuildConfigurationGoCannotRead(t *testing.T) {
 func TestRunSaysWhatWasAnalyzed(t *testing.T) {
 	facts, byID := cases(t)
 	wantPackages := []string{
-		"cases/cmd/prog", "cases/edges", "cases/generic", "cases/handed", "cases/initfunc", "cases/initvar", "cases/lines", "cases/mw",
-		"cases/nested", "cases/nobody", "cases/nobody/user", "cases/prodonly", "cases/promoted", "cases/promoted/inner", "cases/tagged", "cases/wrapped", "cases/written",
+		"cases/aliased/v1", "cases/aliased/v1alpha1", "cases/aliased/v1beta1", "cases/cmd/prog", "cases/edges", "cases/errs", "cases/generic", "cases/handed", "cases/initfunc", "cases/initvar", "cases/instwrap", "cases/lines", "cases/mw",
+		"cases/nested", "cases/nobody", "cases/nobody/user", "cases/prodonly", "cases/promoted", "cases/promoted/byalias", "cases/promoted/inner", "cases/spelled/one", "cases/spelled/t", "cases/spelled/two", "cases/tagged", "cases/unnamed", "cases/wrapped", "cases/written",
 	}
 	if !reflect.DeepEqual(facts.Packages, wantPackages) {
 		t.Errorf("packages = %q, want %q", facts.Packages, wantPackages)
@@ -909,21 +918,21 @@ func TestRunRecordsUsesOfWrappersAsUsesOfTheMethod(t *testing.T) {
 func TestRunSaysWhichPackageWritesABody(t *testing.T) {
 	_, byID := cases(t)
 	for id, want := range map[string]string{
-		"cases/edges.StaticCall":            "cases/edges",
-		"(cases/edges.T).M":                 "cases/edges",
-		"cases/edges.Generic":               "cases/edges",
-		"cases/edges.init":                  "cases/edges", // the initializers of package-level variables
-		"cases/initfunc.init#1":             "cases/initfunc",
-		"cases/lines.Literal$1":             "cases/lines", // a function literal
-		"cases/lines.Ranged$1":              "cases/lines", // the body of a loop over an iterator function
-		"cases/edges.Generic[int]":          "",            // an instance
-		"cases/edges.GenericLiteral$1":      "cases/edges",
-		"cases/edges.GenericLiteral[int]$1": "", // a function literal in an instance
-		"(*cases/edges.T).M":                "", // the method of the pointer, made for a method of the value
-		"(cases/edges.T).M$bound":           "",
-		"(cases/edges.T).M$thunk":           "",
-		"(*cases/wrapped.S[T]).next [instantiation wrapper of next]": "",
-		"cases/generic.Hand[int]":                                    "",
+		"cases/edges.StaticCall":                          "cases/edges",
+		"(cases/edges.T).M":                               "cases/edges",
+		"cases/edges.Generic":                             "cases/edges",
+		"cases/edges.init":                                "cases/edges", // the initializers of package-level variables
+		"cases/initfunc.init#1":                           "cases/initfunc",
+		"cases/lines.Literal$1":                           "cases/lines", // a function literal
+		"cases/lines.Ranged$1":                            "cases/lines", // the body of a loop over an iterator function
+		"cases/edges.Generic[int]":                        "",            // an instance
+		"cases/edges.GenericLiteral$1":                    "cases/edges",
+		"cases/edges.GenericLiteral[int]$1":               "", // a function literal in an instance
+		"(*cases/edges.T).M":                              "", // the method of the pointer, made for a method of the value
+		"(cases/edges.T).M$bound":                         "",
+		"(cases/edges.T).M$thunk":                         "",
+		"(*cases/wrapped.S[cases/wrapped.stream.T]).next": "",
+		"cases/generic.Hand[int]":                         "",
 	} {
 		if rec, ok := byID[id]; !ok || rec.Pkg != want {
 			t.Errorf("%s: has a record: %v, of package %q, want %q", id, ok, rec.Pkg, want)
@@ -1258,8 +1267,7 @@ func TestRunListsTheMethodsInterfacesEmbed(t *testing.T) {
 		if _, found := slices.BinarySearch(facts.Declared, m.ID); found {
 			t.Errorf("%s is listed as declared and as embedded", m.ID)
 		}
-		// No package declares error, whose method is known once it is used.
-		if _, found := slices.BinarySearch(facts.Declared, m.StandsFor); !found && m.StandsFor != "(error).Error" {
+		if _, found := slices.BinarySearch(facts.Declared, m.StandsFor); !found {
 			t.Errorf("%s stands for %s, which is not declared", m.ID, m.StandsFor)
 		}
 		declaredAs[m.ID] = m.StandsFor
@@ -1333,5 +1341,532 @@ func TestRunCountsTheCallsOfBodiesThatShareARecordOnce(t *testing.T) {
 	// instances of each: one of them makes none.
 	if rec := byID["cases/edges.each[cases/edges.local]"]; rec.Dynamic != 1 {
 		t.Errorf("each[local]: %d dynamic calls, want 1", rec.Dynamic)
+	}
+}
+
+// The method of an interface that has no name is named through the
+// interface as it is written, so that two such interfaces are two targets.
+// The uses, the declared functions and the embedded methods spell it alike,
+// and as the compiler spells the function it makes for the method's value.
+func TestRunNamesTheMethodsOfUnnamedInterfacesByTheInterface(t *testing.T) {
+	facts, byID := cases(t)
+	const at = "unnamed/unnamed.go:"
+	for id, want := range map[string]Use{
+		"cases/unnamed.CallLit":     {"(interface{LM()}).LM", at + "9:27", "call", "interface"},
+		"cases/unnamed.Other":       {"(interface{LM(); Z()}).LM", at + "16:6", "call", "interface"},
+		"cases/unnamed.Value":       {"(interface{LM()}).LM", at + "19:51", "ref", "interface"},
+		"cases/unnamed.Constrained": {"(interface{CM()}).CM", at + "21:50", "call", "interface"},
+		// In a generic body the interface is written over the type
+		// parameter; an instance calls the interface over its type argument.
+		"cases/unnamed.Open":         {"(interface{Get() cases/unnamed.Open.T}).Get", at + "24:58", "call", "interface"},
+		"cases/unnamed.Open[int]":    {"(interface{Get() int}).Get", at + "24:58", "call", "interface"},
+		"(interface{LM()}).LM$bound": {"(interface{LM()}).LM", "", "call", "interface"},
+		// The interface of a field of an instance of a generic type is the
+		// one over the type argument, and the one the type declares too.
+		"cases/unnamed.Field": {"(interface{Peek() int}).Peek", at + "35:48", "call", "interface"},
+	} {
+		if !hasUse(byID[id], want) {
+			t.Errorf("%s: missing use %+v\ngot: %+v", id, want, byID[id].Uses)
+		}
+	}
+	for id, want := range map[string]Use{
+		"cases/unnamed.Field": {"(interface{Peek() cases/unnamed.Holder.T}).Peek", at + "35:48", "call", "interface"},
+	} {
+		if !hasUse(byID[id], want) {
+			t.Errorf("%s: missing use %+v\ngot: %+v", id, want, byID[id].Uses)
+		}
+	}
+	if got := byID["(interface{LM()}).LM$bound"].StandsFor; got != "(interface{LM()}).LM" {
+		t.Errorf("(interface{LM()}).LM$bound stands for %q", got)
+	}
+	// No name is left that does not say which interface it means.
+	for _, dir := range []string{"testdata/cases", "testdata/app", "testdata/dep/user"} {
+		facts, err := Run(dir, nil, []string{"./..."})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, f := range facts.Functions {
+			for _, u := range f.Uses {
+				if strings.HasPrefix(u.Target, "(interface).") {
+					t.Errorf("%s: %s uses %s, which names no interface", dir, f.ID, u.Target)
+				}
+			}
+		}
+	}
+	// The interfaces that the analyzed packages write declare their methods,
+	// used or not. An instance of one is no declaration.
+	for id, want := range map[string]bool{
+		"(interface{LM()}).LM": true, "(interface{LM(); Z()}).LM": true, "(interface{LM(); Z()}).Z": true,
+		"(interface{CM()}).CM": true, "(interface{Get() cases/unnamed.Open.T}).Get": true, "(interface{Get() T}).Get": false, "(interface{Unused()}).Unused": true,
+		"(interface{Get() int}).Get": true, // OpenInt writes it
+		"(interface).LM":             false, "(cases/unnamed.Lit).LM": false,
+		// The interface that declares a named type is that type's.
+		"(interface{CloseWritten()}).CloseWritten": false, "(interface{CloseWritten(); RunWritten()}).RunWritten": false,
+	} {
+		if _, found := slices.BinarySearch(facts.Declared, id); found != want {
+			t.Errorf("%s is listed as declared: %v, want %v", id, found, want)
+		}
+	}
+	if want := (Embedded{"(cases/unnamed.Lit).LM", "(interface{LM()}).LM"}); !slices.Contains(facts.Embedded, want) {
+		t.Errorf("the embedded methods do not hold %+v", want)
+	}
+	// A dependency's interface that embeds one without a name says so the
+	// same way, and the name it points to is one a rule may use.
+	dep, err := Run("testdata/dep/user", nil, []string{"./..."})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := (Embedded{"(deplib/d.Holder).Held", "(interface{Held()}).Held"}); !slices.Contains(dep.Embedded, want) {
+		t.Errorf("dep/user: the embedded methods do not hold %+v", want)
+	}
+	if _, found := slices.BinarySearch(dep.Declared, "(interface{Held()}).Held"); !found {
+		t.Error("dep/user: (interface{Held()}).Held is not listed as declared")
+	}
+}
+
+// The builtin interface error is declared by no package, and its method is
+// a target all the same, used or not. A call of the method of a type that
+// is an error is no call through the interface.
+func TestRunDeclaresTheMethodOfTheBuiltinError(t *testing.T) {
+	for _, dir := range []string{"testdata/cases", "testdata/app"} {
+		facts, err := Run(dir, nil, []string{"./..."})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, found := slices.BinarySearch(facts.Declared, "(error).Error"); !found {
+			t.Errorf("%s: (error).Error is not listed as declared", dir)
+		}
+	}
+	_, byID := cases(t)
+	const at = "errs/errs.go:"
+	for id, want := range map[string]Use{
+		"cases/errs.Message": {"(error).Error", at + "5:50", "call", "interface"},
+		"cases/errs.Later":   {"(error).Error", at + "7:50", "ref", "interface"},
+		"cases/errs.Direct":  {"(cases/errs.Failure).Error", at + "15:47", "call", "static"},
+	} {
+		if !hasUse(byID[id], want) {
+			t.Errorf("%s: missing use %+v\ngot: %+v", id, want, byID[id].Uses)
+		}
+	}
+	for _, u := range byID["cases/errs.Direct"].Uses {
+		if u.Target == "(error).Error" {
+			t.Errorf("Direct uses the method of the interface: %+v", u)
+		}
+	}
+}
+
+// A generic function called with the type parameters of its caller is
+// called through a function the compiler makes to hand the type arguments
+// on. That function makes none of the generic function's calls: it is no
+// instance, and the generic function that has no other keeps its calls.
+func TestRunTakesNoInstantiationWrapperForAnInstance(t *testing.T) {
+	_, byID := cases(t)
+	instancesOf := func(id string) (out []string) {
+		for _, u := range byID[id].Uses {
+			if u.Via == "instance" {
+				out = append(out, u.Target)
+			}
+		}
+		return out
+	}
+	if got := instancesOf("cases/instwrap.Once"); len(got) != 0 {
+		t.Errorf("Once has the instances %q, want none", got)
+	}
+	if got := instancesOf("cases/instwrap.Both"); !reflect.DeepEqual(got, []string{"cases/instwrap.Both[int]"}) {
+		t.Errorf("Both has the instances %q, want its one instance", got)
+	}
+	for id, want := range map[string]int{"cases/instwrap.Once": 1, "cases/instwrap.Once[cases/instwrap.Caller.U]": 0, "cases/instwrap.Both[int]": 1} {
+		if rec, ok := byID[id]; !ok || rec.Dynamic != want {
+			t.Errorf("%s: has a record: %v, with %d dynamic calls, want %d", id, ok, rec.Dynamic, want)
+		}
+	}
+	// The caller reaches the generic function through the wrapper.
+	wrapper := byID["cases/instwrap.Once[cases/instwrap.Caller.U]"]
+	if wrapper.StandsFor != "cases/instwrap.Once" || !hasUse(wrapper, Use{"cases/instwrap.Once", "", "call", "static"}) {
+		t.Errorf("the wrapper of Once stands for %q with the uses %+v", wrapper.StandsFor, wrapper.Uses)
+	}
+}
+
+// A type has the same spelling in an id whichever name the source gives
+// it: an alias is another name for a type, and which of several the
+// compiler holds for a type they all name changes from run to run.
+func TestRunSpellsATypeWithoutTheNamesAliasesGiveIt(t *testing.T) {
+	facts, byID := cases(t)
+	const v1 = "cases/aliased/v1"
+	for _, id := range []string{
+		// The method a struct without a name has from the field it embeds,
+		// written as v1.Rule, v1alpha1.Rule and v1beta1.Rule.
+		"(struct{Names []string; " + v1 + ".Rule}).Doc",
+		// An instance over a type argument written the three ways.
+		v1 + ".Keep[" + v1 + ".Rule]",
+		// The functions the compiler makes for the value of a method.
+		"(" + v1 + ".Rule).Doc$thunk", "(" + v1 + ".Rule).Doc$bound",
+		// A method declared on a receiver written by an alias.
+		"(" + v1 + ".Rule).Twin",
+		// The interface without a method is any, however it is written.
+		v1 + ".Keep[any]",
+		// The type inside a pointer, a slice, an array, a channel, a map, a
+		// function type, and the constraint a type parameter list writes.
+		v1 + ".Keep[*" + v1 + ".Rule]", v1 + ".Keep[[]" + v1 + ".Rule]", v1 + ".Keep[[2]" + v1 + ".Rule]", v1 + ".Keep[chan " + v1 + ".Rule]",
+		v1 + ".Keep[map[" + v1 + ".Rule]" + v1 + ".Rule]", v1 + ".Keep[func(" + v1 + ".Rule) " + v1 + ".Rule]",
+	} {
+		if _, ok := byID[id]; !ok {
+			t.Errorf("%s has no record", id)
+		}
+	}
+	for _, pkg := range []string{v1, v1 + "alpha1", v1 + "beta1"} {
+		for id, want := range map[string]string{
+			pkg + ".Gets":  "(" + v1 + ".Getter[" + v1 + ".Rule]).Get",
+			pkg + ".Takes": "(interface{Apply(" + v1 + ".Rule)}).Apply",
+			pkg + ".Kept":  v1 + ".Keep[" + v1 + ".Rule]",
+			pkg + ".Lens":  "(interface{Len() int; ~[]" + v1 + ".Rule}).Len",
+		} {
+			if pkg == v1 && strings.HasSuffix(id, ".Lens") {
+				continue // only the other two packages write it
+			}
+			if len(usesOf(byID[id], want)) != 1 {
+				t.Errorf("%s: want one use of %s\ngot: %+v", id, want, byID[id].Uses)
+			}
+		}
+	}
+	if got := usesOf(byID[v1+".Twins"], "("+v1+".Rule).Twin"); len(got) != 2 {
+		t.Errorf("Twins uses the method of Rule at %q, want two uses", got)
+	}
+	if _, found := slices.BinarySearch(facts.Declared, "("+v1+".Rule).Twin"); !found {
+		t.Errorf("(%s.Rule).Twin is not listed as declared", v1)
+	}
+	// No id is left that spells the type through one of the other names.
+	named := func(id string) {
+		if strings.Contains(id, "alpha1.Rule") || strings.Contains(id, "beta1.Rule") || strings.Contains(id, "v1.Same)") || strings.Contains(id, "interface{}") {
+			t.Errorf("%s spells a type by another of its names", id)
+		}
+	}
+	for _, f := range facts.Functions {
+		named(f.ID)
+		named(f.StandsFor)
+		for _, u := range f.Uses {
+			named(u.Target)
+		}
+	}
+	for _, fn := range facts.Unrecorded {
+		named(fn.ID)
+		named(fn.StandsFor)
+	}
+	for _, id := range facts.Declared {
+		named(id)
+	}
+}
+
+// A type has one spelling, whichever way the source writes it: the names
+// of parameters and results, the order in which an interface lists its
+// methods, whether it writes a method out or has it from an interface it
+// embeds, byte for uint8 and rune for int32 make no other type.
+func TestRunSpellsATypeOneWayHoweverItIsWritten(t *testing.T) {
+	_, byID := cases(t)
+	const g, one, two = "cases/spelled/t.G[", "cases/spelled/one.", "cases/spelled/two."
+	for _, arg := range []string{
+		"func(int, ...string) (int, error)",
+		"[]uint8",
+		"map[int32]chan<- int",
+		`struct{cases/spelled/t.T; N [2]*int "k:\"v\""}`,
+		"interface{A(); B()}",
+		"interface{Read([]uint8) (int, error); X()}",
+		"func(any) <-chan chan int",
+		"chan (<-chan int)",
+		"func(func(int)) (int, int)",
+	} {
+		id := g + arg + "]"
+		if _, ok := byID[id]; !ok {
+			t.Errorf("%s has no record", id)
+		}
+		for _, pkg := range []string{one, two} {
+			if len(usesOf(byID[pkg+"Same"], id)) == 0 {
+				t.Errorf("%sSame does not use %s", pkg, id)
+			}
+		}
+	}
+	// Each instance is one of those: no other spelling is left.
+	for _, pkg := range []string{one, two} {
+		instances := map[string]bool{}
+		for _, u := range byID[pkg+"Same"].Uses {
+			if strings.HasPrefix(u.Target, g) && u.Via == "static" {
+				instances[u.Target] = true
+			}
+		}
+		if len(instances) != 9 {
+			t.Errorf("%sSame uses the instances %v of G, want 9", pkg, instances)
+		}
+	}
+	// The method of an interface that is a constraint is named through the
+	// interface: its methods in the order of their names, then what its
+	// type set is, in one form.
+	for fn, want := range map[string]string{
+		"Terms":    "(interface{M(); ~int | string}).M",
+		"Narrowed": "(interface{M(); int}).M",
+		"Strict":   "(interface{M(); int8}).M",
+		"Compared": "(interface{M(); comparable}).M",
+		"Nobody":   "(interface{M(); <none>}).M",
+		"Nested":   "(interface{M(); ~int}).M",
+		"Shared":   "(interface{M(); int}).M",
+		"Narrower": "(interface{M(); int}).M",
+		"Twice":    "(interface{M(); bool | ~int}).M",
+		"Anything": "(interface{M()}).M",
+		"Careful":  "(interface{M(); int}).M",
+	} {
+		for _, pkg := range []string{one, two} {
+			if got := byID[pkg+fn].Uses; len(usesOf(byID[pkg+fn], want)) != 1 {
+				t.Errorf("%s%s: want one use of %s\ngot: %+v", pkg, fn, want, got)
+			}
+		}
+	}
+	// A method is named through the interface without a name that it is
+	// called through, whether that interface writes it out or has it from
+	// one it embeds; where another interface declares it, there too.
+	const read = "(interface{Read([]uint8) (int, error); X()}).Read"
+	for pkg, declaredToo := range map[string]bool{one: true, two: false} {
+		rec := byID[pkg+"Through"]
+		if len(usesOf(rec, read)) != 1 || (len(usesOf(rec, "(io.Reader).Read")) == 1) != declaredToo {
+			t.Errorf("%sThrough: want one use of %s, and one of (io.Reader).Read: %v\ngot: %+v", pkg, read, declaredToo, rec.Uses)
+		}
+	}
+	// So is a method called through a type parameter, by its constraint.
+	if rec := byID[one+"Bounded"]; len(usesOf(rec, read)) != 1 || len(usesOf(rec, "(io.Reader).Read")) != 1 {
+		t.Errorf("%sBounded: want one use of %s and one of (io.Reader).Read\ngot: %+v", one, read, rec.Uses)
+	}
+}
+
+// Two types that differ have two spellings: the tag of a field, the name
+// of an embedded field, the package of a name that is not exported, and a
+// type parameter of another function make another type.
+func TestRunSpellsTypesThatDifferDifferently(t *testing.T) {
+	facts, byID := cases(t)
+	const g, one, two = "cases/spelled/t.G[", "cases/spelled/one", "cases/spelled/two"
+	for _, pair := range [][2]string{
+		{`struct{N int "k:\"one\""}`, `struct{N int "k:\"two\""}`},
+		{"struct{A = cases/spelled/t.T}", "struct{cases/spelled/t.T}"},
+		{"struct{" + one + ".n int}", "struct{" + two + ".n int}"},
+		{"func(...int)", "func([]int)"},
+		{"chan int", "<-chan int"},
+		{"interface{" + one + ".m()}", "interface{" + two + ".m()}"},
+		{"struct{" + one + ".byte = uint8}", "struct{" + two + ".uint8 = uint8}"},
+	} {
+		for i, pkg := range []string{one, two} {
+			id, other := g+pair[i]+"]", g+pair[1-i]+"]"
+			if _, ok := byID[id]; !ok {
+				t.Errorf("%s has no record", id)
+			}
+			if rec := byID[pkg+".Differ"]; len(usesOf(rec, id)) == 0 || len(usesOf(rec, other)) != 0 {
+				t.Errorf("%s.Differ: want a use of %s and none of %s", pkg, id, other)
+			}
+		}
+	}
+	// An interface over a type parameter is named with the function, or the
+	// method, that declares the type parameter.
+	for id, want := range map[string]string{
+		one + ".Open":                    "(interface{Get() " + one + ".Open.T}).Get",
+		two + ".Open":                    "(interface{Get() " + two + ".Open.T}).Get",
+		"(" + one + ".Pair[A, B]).First": "(interface{Get() " + one + ".Pair.First.A}).Get",
+		"cases/unnamed.Field":            "(interface{Peek() cases/unnamed.Holder.T}).Peek",
+		one + ".Open[int]":               "(interface{Get() int}).Get",
+		two + ".Open[int]":               "(interface{Get() int}).Get",
+	} {
+		rec := byID[id]
+		if len(usesOf(rec, want)) != 1 {
+			t.Errorf("%s: want one use of %s\ngot: %+v", id, want, rec.Uses)
+		}
+		for _, u := range rec.Uses {
+			if u.Via == "interface" && u.Target != want && id != "cases/unnamed.Field" {
+				t.Errorf("%s: use %+v names another interface", id, u)
+			}
+		}
+		if _, found := slices.BinarySearch(facts.Declared, want); !found {
+			t.Errorf("%s is not listed as declared", want)
+		}
+	}
+	// A generic type declared inside a function declares its type parameter
+	// as any other does.
+	if want := "(interface{Get() " + one + ".L.T}).Get"; !slices.Contains(facts.Declared, want) {
+		t.Errorf("%s is not listed as declared", want)
+	}
+	// No id is left that names a type parameter without saying whose it
+	// is, but for the receiver of the method that declares it.
+	for _, f := range facts.Functions {
+		for _, u := range f.Uses {
+			if strings.Contains(u.Target, "() T}") || strings.Contains(u.Target, "[U]") {
+				t.Errorf("%s uses %s, which does not say whose type parameter it names", f.ID, u.Target)
+			}
+		}
+	}
+}
+
+// A method declared through another name of its type is the method of the
+// type, and no function the compiler makes shares its record: neither the
+// wrapper for a method of the same name that the type has from a field it
+// embeds, nor the functions that stand for the value of the method.
+func TestRunKeepsAMethodDeclaredThroughAnAliasApartFromWrappers(t *testing.T) {
+	facts, byID := cases(t)
+	const p = "cases/promoted/byalias"
+	declared := byID["(*"+p+".U).m"]
+	if declared.Pkg != p || declared.StandsFor != "" || declared.At != "promoted/byalias/byalias.go:15:12" || len(usesOf(declared, "cases/mw.CaptureBody")) != 1 || len(usesOf(declared, "(*cases/promoted/inner.T).m")) != 0 {
+		t.Errorf("(*U).m: record %+v is not that of the declared method alone", declared)
+	}
+	wrapper := byID["(*"+p+".U).m [wrapper for func (*cases/promoted/inner.T).m()]"]
+	if wrapper.Pkg != "" || wrapper.StandsFor != "(*cases/promoted/inner.T).m" || len(usesOf(wrapper, "cases/mw.CaptureBody")) != 0 {
+		t.Errorf("the wrapper for inner's m: record %+v", wrapper)
+	}
+	// What a wrapper is made for is written as an id writes it: without
+	// the names of parameters, a type by its own name.
+	if _, ok := byID["(*"+p+".U).n [wrapper for func (*cases/promoted/inner.T).n([]uint8, any)]"]; !ok || byID["(*"+p+".U).n"].Pkg != p {
+		t.Errorf("(*U).n: want a record for the declared method and one for the wrapper for inner's n(p []byte, x any)")
+	}
+	for id, want := range map[string]string{
+		"(" + p + ".T).M$bound": "(" + p + ".T).M",
+		"(" + p + ".T).M$thunk": "(" + p + ".T).M",
+		"(" + p + ".T).M":       "",
+		"(*" + p + ".T).P":      "",
+	} {
+		if rec, ok := byID[id]; !ok || rec.StandsFor != want || (rec.Pkg == p) != (want == "") {
+			t.Errorf("%s: has a record: %v, of package %q, stands for %q, want %q", id, ok, rec.Pkg, rec.StandsFor, want)
+		}
+	}
+	for _, fn := range []string{"Bound", "Thunk"} {
+		made := "(" + p + ".T).M$" + strings.ToLower(fn)
+		if rec := byID[p+"."+fn]; len(usesOf(rec, "("+p+".T).M")) != 2 || len(usesOf(rec, made)) != 2 {
+			t.Errorf("%s: want two uses of the method and two of %s\ngot: %+v", fn, made, rec.Uses)
+		}
+	}
+	for _, f := range facts.Functions {
+		for _, id := range append([]string{f.ID, f.StandsFor}, targets(f)...) {
+			if strings.Contains(id, p+".UA)") || strings.Contains(id, p+".A)") || strings.Contains(id, p+".PT)") {
+				t.Errorf("%s: %s names a type by another of its names", f.ID, id)
+			}
+		}
+		// A declared function stands for nothing.
+		if f.Pkg != "" && f.StandsFor != "" {
+			t.Errorf("%s is written in %s and stands for %s", f.ID, f.Pkg, f.StandsFor)
+		}
+	}
+}
+
+func targets(f Function) (out []string) {
+	for _, u := range f.Uses {
+		out = append(out, u.Target)
+	}
+	return out
+}
+
+// The facts list the names that the source can give a method and that no
+// use has: those through another name of its type. A rule that names one
+// can then be told which name to use.
+func TestRunListsTheMethodsNamedThroughAnAlias(t *testing.T) {
+	facts, byID := cases(t)
+	if !slices.IsSortedFunc(facts.Aliases, func(a, b Alias) int { return strings.Compare(a.ID, b.ID) }) {
+		t.Error("the aliases are not in the order of their ids")
+	}
+	standsFor := map[string]string{}
+	for _, a := range facts.Aliases {
+		if _, twice := standsFor[a.ID]; twice {
+			t.Errorf("%s is listed twice", a.ID)
+		}
+		if _, found := slices.BinarySearch(facts.Declared, a.ID); found {
+			t.Errorf("%s is listed as declared and as an alias", a.ID)
+		}
+		if _, ok := byID[a.ID]; ok {
+			t.Errorf("%s has a record and is listed as an alias", a.ID)
+		}
+		if _, found := slices.BinarySearch(facts.Declared, a.StandsFor); !found {
+			t.Errorf("%s stands for %s, which is not declared", a.ID, a.StandsFor)
+		}
+		standsFor[a.ID] = a.StandsFor
+		// An alias with type parameters of its own names no one type.
+		if strings.Contains(a.ID, "byalias.GA") {
+			t.Errorf("%+v names a method through a generic alias", a)
+		}
+	}
+	const v1, p = "cases/aliased/v1", "cases/promoted/byalias"
+	for id, want := range map[string]string{
+		"(" + v1 + ".Same).Twin":      "(" + v1 + ".Rule).Twin",
+		"(*" + v1 + ".Same).Twin":     "(" + v1 + ".Rule).Twin",
+		"(" + v1 + "alpha1.Rule).Doc": "(" + v1 + ".Rule).Doc",
+		"(" + v1 + "beta1.Rule).Twin": "(" + v1 + ".Rule).Twin",
+		"(*" + p + ".UA).m":           "(*" + p + ".U).m",
+		"(" + p + ".A).M":             "(" + p + ".T).M",
+		"(" + p + ".PT).P":            "(*" + p + ".T).P",
+		"(" + p + ".PT).M":            "(" + p + ".T).M",
+		"(*" + p + ".A).P":            "(*" + p + ".T).P",
+		// The value of the type has no method that its pointer declares,
+		// and the type itself is no other name.
+		"(" + p + ".A).P":  "",
+		"(" + p + ".UA).m": "",
+		"(" + p + ".T).M":  "",
+	} {
+		if got := standsFor[id]; got != want {
+			t.Errorf("%s: stands for %q, want %q", id, got, want)
+		}
+	}
+	// A dependency lists the names it exports, and an alias for an
+	// interface the methods of the interface.
+	dep, err := Run("testdata/dep/user", nil, []string{"./..."})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []Alias{
+		{"(deplib/d.Boxed).String", "(deplib/d.Box[T]).String"},
+		{"(deplib/d.Shower).String", "(fmt.Stringer).String"},
+		{"(deplib/d.Held).Held", "(interface{Held()}).Held"},
+	} {
+		if !slices.Contains(dep.Aliases, want) {
+			t.Errorf("dep/user: the aliases do not hold %+v", want)
+		}
+	}
+	for _, a := range dep.Aliases {
+		if strings.Contains(a.ID, "deplib/d.hidden)") {
+			t.Errorf("dep/user: %+v names what the dependency does not export", a)
+		}
+	}
+}
+
+// A generic alias declares its type parameters as a generic type does: an
+// interface its right side writes over one is named with the alias, which
+// the id writes only there, to say whose type parameter it is. A use
+// through an instance of the alias names the method through the interface
+// over the type argument, and as declared, over the alias's parameter.
+func TestRunNamesTheTypeParametersOfAGenericAlias(t *testing.T) {
+	facts, byID := cases(t)
+	const p = "cases/unnamed"
+	for id, want := range map[string][]string{
+		p + ".AliasUse":  {"(interface{Get() int}).Get", "(interface{Get() " + p + ".AliasGetter.T}).Get"},
+		p + ".AliasOpen": {"(interface{Get() " + p + ".AliasOpen.X}).Get", "(interface{Get() " + p + ".AliasGetter.T}).Get"},
+		p + ".AliasHeld": {"(interface{Peek() int}).Peek", "(interface{Peek() " + p + ".AliasHolder.T}).Peek"},
+	} {
+		for _, target := range want {
+			if len(usesOf(byID[id], target)) != 1 {
+				t.Errorf("%s: want one use of %s\ngot: %q", id, target, targets(byID[id]))
+			}
+		}
+	}
+	for _, want := range []string{"(interface{Get() " + p + ".AliasGetter.T}).Get", "(interface{Peek() " + p + ".AliasHolder.T}).Peek"} {
+		if _, found := slices.BinarySearch(facts.Declared, want); !found {
+			t.Errorf("%s is not listed as declared", want)
+		}
+	}
+}
+
+// How an interface without a name is written: its methods in the order of
+// the bytes of their names, a union without a term that another holds, an
+// embedded pointer field by its type alone.
+func TestRunWritesAnInterfaceWithoutANameByItsParts(t *testing.T) {
+	_, byID := cases(t)
+	const p = "cases/unnamed"
+	for id, want := range map[string]string{
+		p + ".Sorted":        "(interface{" + p + ".b(); Ä(); " + p + ".ä()}).b",
+		p + ".Subsumed":      "(interface{M(); ~int}).M",
+		p + ".SubsumedFirst": "(interface{M(); ~int}).M",
+		p + ".SubsumedNamed": "(interface{M(); ~int}).M",
+		p + ".EmbedsPointer": "(interface{Take(struct{*" + p + ".Inner})}).Take",
+	} {
+		if len(usesOf(byID[id], want)) != 1 {
+			t.Errorf("%s: want one use of %s\ngot: %q", id, want, targets(byID[id]))
+		}
 	}
 }
