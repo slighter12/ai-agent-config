@@ -29,8 +29,9 @@ func main() {
 		fmt.Fprintf(os.Stderr, "factlint-go: %v\n", err)
 		os.Exit(2)
 	}
-	// The facts of a large program are large: they are written one function
-	// at a time instead of being built whole in memory first.
+	// The facts of a large program are large. Run returns them whole; only
+	// their JSON text is streamed, one function at a time, instead of being
+	// built whole in memory first.
 	functions := facts.Functions
 	facts.Functions = []extract.Function{}
 	doc, err := json.MarshalIndent(facts, "", " ")

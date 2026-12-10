@@ -1,0 +1,3 @@
+package mw
+
+func Capture() {}

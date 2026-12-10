@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os/exec"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -226,7 +227,7 @@ func TestRunNamesGenericOrigins(t *testing.T) {
 
 func TestRunReportsCallsToFunctionsWithoutBody(t *testing.T) {
 	_, byID := cases(t)
-	want := []Unresolved{{At: "nobody/nobody.go:13:41", Reason: "cases/nobody.capture has no Go body (assembly or //go:linkname)"}}
+	want := []Unresolved{{At: "nobody/nobody.go:13:41", Reason: "cases/nobody.capture has no Go body (assembly or //go:linkname)", Target: "cases/nobody.capture"}}
 	if got := byID["cases/nobody.Entry"].Unresolved; len(got) != 1 || got[0] != want[0] {
 		t.Errorf("unresolved = %+v, want %+v", got, want)
 	}
@@ -504,7 +505,7 @@ func TestRunKeepsWrappersApartFromDependencyMethods(t *testing.T) {
 func TestRunReportsReferencesToFunctionsWithoutBody(t *testing.T) {
 	_, byID := cases(t)
 	const reason = "cases/nobody.capture has no Go body (assembly or //go:linkname)"
-	want := []Unresolved{{At: "nobody/nobody.go:27:25", Reason: reason}, {At: "nobody/nobody.go:27:34", Reason: reason}}
+	want := []Unresolved{{At: "nobody/nobody.go:27:25", Reason: reason, Target: "cases/nobody.capture"}, {At: "nobody/nobody.go:27:34", Reason: reason, Target: "cases/nobody.capture"}}
 	if got := byID["cases/nobody.EntryRefs"].Unresolved; !reflect.DeepEqual(got, want) {
 		t.Errorf("unresolved = %+v, want %+v", got, want)
 	}
@@ -512,7 +513,7 @@ func TestRunReportsReferencesToFunctionsWithoutBody(t *testing.T) {
 
 func TestRunReportsMethodsWithoutBodyHandedToDependencies(t *testing.T) {
 	_, byID := cases(t)
-	want := Unresolved{At: "", Reason: "(cases/nobody.opaque).String has no Go body (assembly or //go:linkname)"}
+	want := Unresolved{At: "", Reason: "(cases/nobody.opaque).String has no Go body (assembly or //go:linkname)", Target: "(cases/nobody.opaque).String"}
 	if got := byID["cases/nobody.EntryMethod"].Unresolved; len(got) != 1 || got[0] != want {
 		t.Errorf("unresolved = %+v, want [%+v]", got, want)
 	}
@@ -520,7 +521,7 @@ func TestRunReportsMethodsWithoutBodyHandedToDependencies(t *testing.T) {
 
 func TestRunReportsCallsToFunctionsWithoutBodyInAnotherPackage(t *testing.T) {
 	_, byID := cases(t)
-	want := Unresolved{At: "nobody/user/user.go:8:48", Reason: "cases/nobody.Capture has no Go body (assembly or //go:linkname)"}
+	want := Unresolved{At: "nobody/user/user.go:8:48", Reason: "cases/nobody.Capture has no Go body (assembly or //go:linkname)", Target: "cases/nobody.Capture"}
 	if got := byID["cases/nobody/user.Entry"].Unresolved; len(got) != 1 || got[0] != want {
 		t.Errorf("unresolved = %+v, want [%+v]", got, want)
 	}
@@ -545,5 +546,232 @@ func TestRunRejectsABuildConfigurationGoCannotRead(t *testing.T) {
 	_, err := Run("testdata/cases", []string{"'"}, []string{"./mw"})
 	if err == nil || !strings.Contains(err.Error(), "build configuration") {
 		t.Fatalf("err = %v, want one about the build configuration", err)
+	}
+}
+
+// The facts say which packages were analyzed, how many records they hold,
+// and which package every function without a record belongs to, so that a
+// reader can tell a function of a dependency, which has no record, from a
+// record that is missing.
+func TestRunSaysWhatWasAnalyzed(t *testing.T) {
+	facts, byID := cases(t)
+	wantPackages := []string{
+		"cases/cmd/prog", "cases/generic", "cases/handed", "cases/initfunc", "cases/initvar", "cases/lines", "cases/mw",
+		"cases/nested", "cases/nobody", "cases/nobody/user", "cases/prodonly", "cases/promoted", "cases/promoted/inner", "cases/tagged", "cases/wrapped",
+	}
+	if !reflect.DeepEqual(facts.Packages, wantPackages) {
+		t.Errorf("packages = %q, want %q", facts.Packages, wantPackages)
+	}
+	if facts.FunctionCount != len(facts.Functions) || facts.FunctionCount == 0 {
+		t.Errorf("function_count = %d with %d records", facts.FunctionCount, len(facts.Functions))
+	}
+	if !slices.IsSortedFunc(facts.Unrecorded, func(a, b Unrecorded) int { return strings.Compare(a.ID, b.ID) }) {
+		t.Errorf("the unrecorded functions are not in the order of their ids")
+	}
+	pkgOf := map[string]string{}
+	for _, fn := range facts.Unrecorded {
+		if _, twice := pkgOf[fn.ID]; twice {
+			t.Errorf("%s is listed as unrecorded twice", fn.ID)
+		}
+		if _, ok := byID[fn.ID]; ok {
+			t.Errorf("%s has a record and is listed as unrecorded", fn.ID)
+		}
+		pkgOf[fn.ID] = fn.Pkg
+	}
+	for id, want := range map[string]string{
+		"fmt.Sprint":                     "fmt",
+		"(*sync/atomic.Pointer[T]).Load": "sync/atomic",
+		// A function without a body belongs to its package all the same.
+		"cases/nobody.capture":         "cases/nobody",
+		"(cases/nobody.opaque).String": "cases/nobody",
+		// The method of an interface is no function body of any package.
+		"(cases/wrapped.lener).Len": "",
+		"(fmt.Stringer).String":     "",
+	} {
+		if got, ok := pkgOf[id]; !ok || got != want {
+			t.Errorf("%s: listed as unrecorded %v, of package %q, want %q", id, ok, got, want)
+		}
+	}
+	// Whatever a use names has a record, or is listed with a package that
+	// was not analyzed, or has no body and is unresolved at that use.
+	analyzed := map[string]bool{}
+	for _, p := range facts.Packages {
+		analyzed[p] = true
+	}
+	for _, f := range facts.Functions {
+		for _, u := range f.Uses {
+			if _, ok := byID[u.Target]; ok {
+				continue
+			}
+			pkg, listed := pkgOf[u.Target]
+			switch {
+			case !listed:
+				t.Errorf("%s: use %+v names a function with no record that is not listed as unrecorded", f.ID, u)
+			case analyzed[pkg] && !slices.Contains(f.Unresolved, Unresolved{At: u.At, Reason: u.Target + " has no Go body (assembly or //go:linkname)", Target: u.Target}):
+				t.Errorf("%s: use %+v names a function of an analyzed package that has no record", f.ID, u)
+			}
+		}
+	}
+}
+
+// A dependency's bodies are not analyzed. What its generic functions and the
+// methods of its generic types do with a type argument is not seen, so each
+// type argument counts as converted to an interface where the instance is
+// called or referenced.
+func TestRunReachesMethodsOfTypeArgumentsOfDependencies(t *testing.T) {
+	facts, err := Run("testdata/dep/user", nil, []string{"./..."})
+	if err != nil {
+		t.Fatal(err)
+	}
+	byID := map[string]Function{}
+	for _, f := range facts.Functions {
+		byID[f.ID] = f
+	}
+	for _, entry := range []string{"Show", "Box", "Each", "Ref", "BoxRef", "Tag", "Nested", "ThroughQ", "Second", "Instance", "SecondOfType", "PointerInTag"} {
+		if _, ok := byID["depuser/use."+entry]; !ok {
+			t.Fatalf("depuser/use.%s is not in the facts", entry)
+		}
+		if !reaches(byID, "depuser/use."+entry, "depuser/mw.Capture") {
+			t.Errorf("%s: a method of the type argument handed to the dependency is not reachable", entry)
+		}
+	}
+	// A type argument of an analyzed generic function or type is handed to
+	// nothing: what its bodies do with it is in the facts.
+	if _, analyzed := cases(t); reaches(analyzed, "cases/generic.EntryKeep", "cases/mw.CaptureBody") {
+		t.Error("EntryKeep hands no dependency a type argument and converts no value that holds one, yet reaches the target")
+	}
+	if reaches(byID, "depuser/use.None", "depuser/mw.Capture") {
+		t.Error("None hands the dependency no type with methods, yet reaches the target")
+	}
+	// The methods are referenced where the instance is called or named.
+	for _, c := range []struct{ in, target, want string }{
+		{"depuser/use.Show", "(depuser/use.Q).String", "use/use.go:17:35"},
+		{"depuser/use.Show", "(depuser/use.Q).Do", "use/use.go:17:35"},
+		{"depuser/use.Box", "(depuser/use.Q).String", "use/use.go:20:52"},
+		{"depuser/use.Each", "(depuser/use.Q).Do", "use/use.go:23:21"},
+		{"depuser/use.Ref", "(depuser/use.Q).String", "use/use.go:26:38"},
+		{"depuser/use.Nested", "(*depuser/use.P).String", "use/use.go:39:37"},
+		// A rule names the generic method; the instance leads to what it calls.
+		{"depuser/use.Instance", "(depuser/use.wrap[depuser/use.Q]).String", "use/use.go:57:39"},
+		{"depuser/use.Instance", "(depuser/use.wrap[T]).String", "use/use.go:57:39"},
+	} {
+		if got := strings.Join(usesOf(byID[c.in], c.target), " "); got != c.want {
+			t.Errorf("%s uses %s at %q, want %q", c.in, c.target, got, c.want)
+		}
+	}
+	if want := (Use{"(depuser/use.Q).String", "use/use.go:17:35", "ref", "interface"}); !hasUse(byID["depuser/use.Show"], want) {
+		t.Errorf("Show: missing use %+v\ngot: %+v", want, byID["depuser/use.Show"].Uses)
+	}
+	// The instance belongs to the package of its generic function, which
+	// was not analyzed, so it has no record.
+	for _, want := range []Unrecorded{{"deplib/d.Show[depuser/use.Q]", "deplib/d"}, {"(deplib/d.Box[depuser/use.Q]).String", "deplib/d"}} {
+		if !slices.Contains(facts.Unrecorded, want) {
+			t.Errorf("unrecorded functions lack %+v\ngot: %+v", want, facts.Unrecorded)
+		}
+	}
+}
+
+// A body that nothing in the analyzed packages calls or converts, such as
+// the method of an instance of a generic type that only a dependency is
+// handed, is linked like any other: its interface calls to every
+// implementation, its calls through function values to every function whose
+// value is taken.
+func TestRunLinksTheBodiesOnlyADependencyReaches(t *testing.T) {
+	facts, err := Run("testdata/dep/user", nil, []string{"./..."})
+	if err != nil {
+		t.Fatal(err)
+	}
+	byID := map[string]Function{}
+	for _, f := range facts.Functions {
+		byID[f.ID] = f
+	}
+	for _, entry := range []string{"Direct", "Handed", "InBox", "ByMethod", "FuncValue"} {
+		if _, ok := byID["depuser/found."+entry]; !ok {
+			t.Fatalf("depuser/found.%s is not in the facts", entry)
+		}
+		if !reaches(byID, "depuser/found."+entry, "depuser/mw.Capture") {
+			t.Errorf("%s: what the body handed to the dependency calls is not reachable", entry)
+		}
+	}
+	for _, c := range []struct {
+		in   string
+		want Use
+	}{
+		{"(depuser/found.shown[int]).String", Use{"(depuser/found.I).Do", "found/found.go:29:45", "call", "interface"}},
+		{"(depuser/found.shown[int]).String", Use{"(depuser/found.impl).Do", "found/found.go:29:45", "call", "interface"}},
+		{"(depuser/found.tagged[int]).String", Use{"(depuser/found.impl).Do", "found/found.go:36:46", "call", "interface"}},
+		{"(depuser/found.boxed[int]).String", Use{"(depuser/found.impl).Do", "found/found.go:44:45", "call", "interface"}},
+		{"(depuser/found.calls[int]).String", Use{"depuser/found.capture", "found/found.go:57:39", "call", "funcvalue"}},
+		{"(depuser/found.refs[int]).String", Use{"depuser/found.capture", "found/found.go:64:41", "ref", "static"}},
+		{"(depuser/found.converts[int]).String", Use{"(depuser/found.impl).Do", "", "ref", "interface"}},
+	} {
+		if !hasUse(byID[c.in], c.want) {
+			t.Errorf("%s: missing use %+v\ngot: %+v", c.in, c.want, byID[c.in].Uses)
+		}
+	}
+}
+
+// An interface call is linked to the methods of every type that can be in
+// the interface, also of one that only a dependency is handed, and to the
+// methods the compiler makes for it: that of a pointer for a method of the
+// value, and that of a struct for a method of an embedded field.
+func TestRunLinksInterfaceCallsToTypesOnlyADependencyIsHanded(t *testing.T) {
+	facts, err := Run("testdata/dep/user", nil, []string{"./..."})
+	if err != nil {
+		t.Fatal(err)
+	}
+	byID := map[string]Function{}
+	for _, f := range facts.Functions {
+		byID[f.ID] = f
+	}
+	for _, c := range []struct{ in, callee, runs string }{
+		{"depuser/found.CallL", "(depuser/found.plain[int]).Only", "(depuser/found.plain[int]).Only"},
+		{"depuser/found.CallQuiet", "(depuser/found.hush).do", "(depuser/found.hush).do"},
+		{"depuser/found.CallJ", "(*depuser/found.mixed[int]).A", "(depuser/found.mixed[int]).A"},
+		{"depuser/found.CallK", "(depuser/found.joined[int]).A", "(depuser/found.partA).A"},
+	} {
+		if got := usesOf(byID[c.in], c.callee); len(got) != 1 {
+			t.Errorf("%s calls %s %d times, want once\ngot: %+v", c.in, c.callee, len(got), byID[c.in].Uses)
+		}
+		if !reaches(byID, c.in, c.runs) || !reaches(byID, c.in, "depuser/mw.Capture") {
+			t.Errorf("%s does not reach %s and what it calls", c.in, c.runs)
+		}
+	}
+	// J and K both have a method A; a type implements only one of them.
+	if got := usesOf(byID["depuser/found.CallJ"], "(depuser/found.joined[int]).A"); len(got) != 0 {
+		t.Errorf("CallJ calls the A of a type that does not implement J\ngot: %+v", byID["depuser/found.CallJ"].Uses)
+	}
+	// A generic method is no implementation; its instances are.
+	if got := usesOf(byID["depuser/found.CallL"], "(depuser/found.plain[T]).Only"); len(got) != 1 {
+		t.Errorf("CallL uses the generic method %d times, want once, for its instance\ngot: %+v", len(got), byID["depuser/found.CallL"].Uses)
+	}
+}
+
+// Two bodies that share a record each have calls of their own that cannot be
+// followed; the record holds those of both.
+func TestRunKeepsTheUnresolvedCallsOfEveryBodyOfARecord(t *testing.T) {
+	_, byID := cases(t)
+	const noBody = " has no Go body (assembly or //go:linkname)"
+	want := []Unresolved{
+		{At: "", Reason: "(cases/nobody.mute).Do" + noBody, Target: "(cases/nobody.mute).Do"},
+		{At: "", Reason: "(cases/nobody.still).Do" + noBody, Target: "(cases/nobody.still).Do"},
+	}
+	if got := byID["cases/nobody.Print[cases/nobody.local]"].Unresolved; !reflect.DeepEqual(got, want) {
+		t.Errorf("unresolved = %+v, want %+v", got, want)
+	}
+}
+
+// A reference that no place in the source spells out has no position: the
+// position of the instruction is not where the function's name is written,
+// and an exception on that line must not excuse it.
+func TestRunGivesReferencesNobodyWroteNoPosition(t *testing.T) {
+	_, byID := cases(t)
+	// The source of Bind writes the Do of its constraint.
+	const target = "(cases/generic.doer).Do$bound"
+	if got := usesOf(byID["cases/generic.Bind[cases/generic.doer]"], target); len(got) != 1 || got[0] != "" {
+		t.Errorf("Bind[doer] references %s at %q, want once, at no position", target, got)
+	}
+	if !reaches(byID, "cases/generic.EntryBind", "cases/mw.CaptureBody") {
+		t.Error("the method value taken in the instance is not reachable")
 	}
 }

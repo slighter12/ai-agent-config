@@ -14,12 +14,13 @@ const rules = `{"format":1,"rules":[{"id":"worker-no-body-capture","kind":"forbi
  "message":"the worker must not capture request bodies; drop the middleware","evidence":"8ea334a"}]}`
 
 func factsJSON(precision, uses, unresolved, allows string) string {
-	return `{"format":1,"frontend":{"language":"go","precision":"` + precision + `","build":{"goos":"linux","goarch":"amd64","tags":[]}},"functions":[
+	return `{"format":1,"frontend":{"language":"go","precision":"` + precision + `","build":{"goos":"linux","goarch":"amd64","tags":[]}},
+ "packages":["app/api","app/mw","app/worker"],"function_count":4,"functions":[
  {"id":"app/worker.NewServer","at":"worker/server.go:10:6","uses":[{"target":"app/worker.setup","at":"worker/server.go:12:9","kind":"call","via":"static"}],"unresolved":[]},
  {"id":"app/worker.setup","at":"worker/server.go:30:6","uses":[` + uses + `],"unresolved":[` + unresolved + `]},
  {"id":"app/mw.CaptureBody","at":"mw/body.go:5:6","uses":[],"unresolved":[]},
  {"id":"app/api.NewServer","at":"api/server.go:9:6","uses":[{"target":"app/mw.CaptureBody","at":"api/server.go:20:8","kind":"ref","via":"static"}],"unresolved":[]}],
- "allows":[` + allows + `]}`
+ "unrecorded":[],"allows":[` + allows + `]}`
 }
 
 const (
@@ -269,6 +270,129 @@ func TestExceptionExcusesOnlyAsManyViolationsAsItCounts(t *testing.T) {
 			}
 			if len(tt.wantOut) == 0 && out != "" {
 				t.Errorf("unexpected stdout: %s", out)
+			}
+		})
+	}
+}
+
+// Each input is one JSON value; whatever follows it would be ignored, so a
+// file that holds more is refused.
+func TestRunRefusesInputAfterTheJSONValue(t *testing.T) {
+	facts := factsJSON("typed", captureRef, "", "")
+	base := `{"format":1,"violations":[{"rule":"worker-no-body-capture","in":"app/worker.setup","target":"app/mw.CaptureBody","count":1}],"unresolved":[]}`
+	if code, out, errOut, _ := run(t, facts+"\n \t\n", rules+"\n", base+"\n", false); code != 0 {
+		t.Fatalf("trailing white space: exit code = %d, want 0\nstdout: %s\nstderr: %s", code, out, errOut)
+	}
+	for _, tail := range []string{`{"format":1}`, "}", "x", "null"} {
+		for _, tt := range []struct{ name, facts, rules, baseline, wantErr string }{
+			{"facts", facts + tail, rules, base, "facts: "},
+			{"rules", facts, rules + tail, base, "rules: "},
+			{"baseline", facts, rules, base + tail, "baseline: "},
+		} {
+			code, out, errOut, _ := run(t, tt.facts, tt.rules, tt.baseline, false)
+			if code != 2 || !strings.Contains(errOut, tt.wantErr) || !strings.Contains(errOut, "after the JSON value") {
+				t.Errorf("%s followed by %q: exit code = %d, want 2 and an error naming the file\nstdout: %s\nstderr: %s", tt.name, tail, code, out, errOut)
+			}
+		}
+	}
+}
+
+// The facts say which packages were analyzed, how many records they hold,
+// and which functions have none, so a record that the front-end failed to
+// write is an error, not a function that calls nothing.
+func TestRunRefusesFactsWithMissingRecords(t *testing.T) {
+	useAs := func(target, at, kind, via string) string {
+		return `{"target":"` + target + `","at":"` + at + `","kind":"` + kind + `","via":"` + via + `"}`
+	}
+	use := func(target, at string) string { return useAs(target, at, "call", "static") }
+	noBody := func(target, at string) string {
+		return `{"at":"` + at + `","reason":"` + target + ` has no Go body","target":"` + target + `"}`
+	}
+	// with returns facts in which app/worker.setup has the given uses and
+	// unresolved calls, and the given functions are listed as unrecorded.
+	with := func(uses, unresolved, unrecorded string) string {
+		return strings.Replace(factsJSON("typed", uses, unresolved, ""), `"unrecorded":[]`, `"unrecorded":[`+unrecorded+`]`, 1)
+	}
+	const apiRecord = ` {"id":"app/api.NewServer","at":"api/server.go:9:6","uses":[{"target":"app/mw.CaptureBody","at":"api/server.go:20:8","kind":"ref","via":"static"}],"unresolved":[]}],`
+	complete := factsJSON("typed", "", "", "")
+	if !strings.Contains(complete, ",\n"+apiRecord) {
+		t.Fatal("the facts of the other tests no longer end with the record this test drops")
+	}
+	twice := strings.Replace(complete, apiRecord, strings.TrimSuffix(apiRecord, "],")+",\n"+apiRecord, 1)
+	const asm, sprint = `{"id":"app/api.asm","pkg":"app/api"}`, `{"id":"fmt.Sprint","pkg":"fmt"}`
+	tests := []struct {
+		name, facts string
+		wantCode    int
+		wantErr     string
+	}{
+		{name: "the last record is dropped", facts: strings.Replace(complete, ",\n"+apiRecord, "],", 1),
+			wantCode: 2, wantErr: "facts: 3 function records, but the front-end counted 4"},
+		{name: "a record is written twice", facts: twice,
+			wantCode: 2, wantErr: "facts: 5 function records, but the front-end counted 4"},
+		{name: "two records have one id", facts: strings.Replace(twice, `"function_count":4`, `"function_count":5`, 1),
+			wantCode: 2, wantErr: `facts: duplicate function "app/api.NewServer"`},
+		{name: "the facts do not say how many records they hold", facts: strings.Replace(complete, `"function_count":4,`, "", 1),
+			wantCode: 2, wantErr: "facts: function_count is missing"},
+		{name: "a used function has no record and is not listed as unrecorded",
+			facts:    with(use("app/api.gone", "worker/server.go:34:2"), "", sprint),
+			wantCode: 2, wantErr: `facts: app/worker.setup uses "app/api.gone", which has no record and is not listed as unrecorded`},
+		{name: "a referenced function has no record and is not listed as unrecorded",
+			facts:    with(useAs("app/api.gone", "worker/server.go:34:2", "ref", "static"), "", sprint),
+			wantCode: 2, wantErr: `facts: app/worker.setup uses "app/api.gone", which has no record and is not listed as unrecorded`},
+		{name: "a function called through an interface has no record and is not listed as unrecorded",
+			facts:    with(useAs("app/api.gone", "worker/server.go:34:2", "call", "interface"), "", sprint),
+			wantCode: 2, wantErr: `facts: app/worker.setup uses "app/api.gone", which has no record and is not listed as unrecorded`},
+		{name: "a method carried into an interface has no record",
+			facts:    with(useAs("app/api.gone", "", "ref", "interface"), "", `{"id":"app/api.gone","pkg":"app/api"}`),
+			wantCode: 2, wantErr: `facts: app/worker.setup uses "app/api.gone" of the analyzed package "app/api", which has no record`},
+		{name: "a function of an analyzed package has no record",
+			facts:    with(use("app/api.gone", "worker/server.go:34:2"), "", `{"id":"app/api.gone","pkg":"app/api"}`),
+			wantCode: 2, wantErr: `facts: app/worker.setup uses "app/api.gone" of the analyzed package "app/api", which has no record`},
+		{name: "a function without a body is unresolved where it is used",
+			facts:    with(use("app/api.asm", "worker/server.go:34:2"), noBody("app/api.asm", "worker/server.go:34:2"), asm),
+			wantCode: 1},
+		{name: "an unresolved entry elsewhere does not stand for a record",
+			facts:    with(use("app/api.asm", "worker/server.go:34:2"), noBody("app/api.asm", "worker/server.go:35:2"), asm),
+			wantCode: 2, wantErr: "which has no record"},
+		{name: "an unresolved entry at no position does not stand for a record used at one",
+			facts:    with(use("app/api.asm", "worker/server.go:34:2"), noBody("app/api.asm", ""), asm),
+			wantCode: 2, wantErr: "which has no record"},
+		{name: "a function without a body is unresolved at no position where it is used at none",
+			facts:    with(useAs("app/api.asm", "", "ref", "interface"), noBody("app/api.asm", ""), asm),
+			wantCode: 1},
+		{name: "an unresolved entry for another function does not stand for a record",
+			facts:    with(use("app/api.asm", "worker/server.go:34:2"), noBody("app/api.other", "worker/server.go:34:2"), asm),
+			wantCode: 2, wantErr: "which has no record"},
+		{name: "an unresolved entry that names no function does not stand for a record",
+			facts:    with(use("app/api.asm", "worker/server.go:34:2"), strings.Replace(dynamic, "40:5", "34:2", 1), asm),
+			wantCode: 2, wantErr: "which has no record"},
+		{name: "a function of a dependency has no record",
+			facts:    with(use("fmt.Sprint", "worker/server.go:34:2"), "", sprint),
+			wantCode: 0},
+		{name: "the method of an interface belongs to no package",
+			facts:    with(use("(app/api.Saver).Save", "worker/server.go:34:2"), "", `{"id":"(app/api.Saver).Save","pkg":""}`),
+			wantCode: 0},
+		{name: "a function is listed as unrecorded twice",
+			facts:    with(use("app/api.asm", "worker/server.go:34:2"), "", sprint+","+asm+`,{"id":"app/api.asm","pkg":"fmt"}`),
+			wantCode: 2, wantErr: `facts: "app/api.asm" is listed as unrecorded twice`},
+		{name: "a function has a record and is listed as unrecorded",
+			facts:    with("", "", `{"id":"app/mw.CaptureBody","pkg":"fmt"}`),
+			wantCode: 2, wantErr: `facts: "app/mw.CaptureBody" has a record and is listed as unrecorded`},
+		{name: "a function has a record and is listed as unrecorded, of no package",
+			facts:    with("", "", `{"id":"app/mw.CaptureBody","pkg":""}`),
+			wantCode: 2, wantErr: `facts: "app/mw.CaptureBody" has a record and is listed as unrecorded`},
+		{name: "the facts do not say which packages were analyzed",
+			facts:    strings.Replace(with(use("app/api.gone", "worker/server.go:34:2"), "", `{"id":"app/api.gone","pkg":"app/api"}`), `"packages":["app/api","app/mw","app/worker"],`, "", 1),
+			wantCode: 2, wantErr: "facts: packages is missing or empty"},
+		{name: "the facts say that no package was analyzed",
+			facts:    strings.Replace(with(use("app/api.gone", "worker/server.go:34:2"), "", `{"id":"app/api.gone","pkg":"app/api"}`), `"packages":["app/api","app/mw","app/worker"]`, `"packages":[]`, 1),
+			wantCode: 2, wantErr: "facts: packages is missing or empty"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			code, out, errOut, _ := run(t, tt.facts, rules, "", false)
+			if code != tt.wantCode || !strings.Contains(errOut, tt.wantErr) || tt.wantErr == "" && errOut != "" {
+				t.Errorf("exit code = %d, want %d with %q on stderr\nstdout: %s\nstderr: %s", code, tt.wantCode, tt.wantErr, out, errOut)
 			}
 		})
 	}

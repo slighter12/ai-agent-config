@@ -85,3 +85,15 @@ func LocalIdle() {
 func Hand[T any](t T) func(mw.Handler) mw.Handler { return mw.CaptureBody }
 
 func EntryHand() func(mw.Handler) mw.Handler { return Hand(1) }
+
+// The source names the method of the constraint; only the instance says
+// which method the value is of.
+func Bind[T interface{ Do() }](t T) func() { return t.Do }
+
+func EntryBind() func() { return Bind(doer{}) }
+
+type tag[T any] struct{}
+
+// Capture and tag are analyzed, and nothing they do with their type argument
+// calls its methods; no value of tag[loud] holds a loud.
+func EntryKeep() (loud, any) { return Capture(loud{}), tag[loud]{} }

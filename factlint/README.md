@@ -22,8 +22,8 @@ is and records it in the facts. Files that build constraints exclude from
 that configuration are not analyzed; run the front-end and `factlint` once
 per configuration that ships.
 
-Exit codes: `0` clean, `1` findings, `2` an input is missing, malformed, or
-names something the facts do not contain.
+Exit codes: `0` clean, `1` findings, `2` an input is missing, malformed,
+incomplete, or names something the facts do not contain.
 
 ## Files
 
@@ -43,14 +43,27 @@ front-end could not link to any callee. `frontend.precision` is `typed` or
 `syntactic`; `frontend.build` describes the build configuration in the
 front-end's own terms (for Go: `goos`, `goarch`, `cgo`, `tags`).
 
+The facts also say what was analyzed, so that `factlint` can tell a function
+whose body was never read from a record that went missing. `packages` lists
+the analyzed packages, and `function_count` is the number of records.
+`unrecorded` lists every function that a use names and no record describes,
+once, with the package it belongs to (`id`, `pkg`): an instance belongs to
+the package of its generic function, and the method of an interface, which
+is no function body, has an empty `pkg`. An `unresolved` entry that stands
+for a use of a function without a body names that function as its `target`.
+
 A position (`at`) is `file:line:column`, where the code is written; the Go
-front-end ignores `//line` directives. A call is at its call expression. A
+front-end ignores `//line` directives. A call is at its opening parenthesis,
+or at the `go` or `defer` keyword of a statement that starts with one. A
 reference is where the function's name is written, once for each place: in
 `f := pkg.Target` it is on that line, however often `f` is then passed on.
 A place that names a generic function references that function and every
 instance of it the body takes the value of. An empty position means the
-source has no such place; an implicit conversion to an interface has none. Uses are not deduplicated: two uses of
-one function on one line are two entries, so a baseline counts both.
+source has no such place. An implicit conversion to an interface has none;
+neither has the call of the iterator in a `for range` over a function, nor a
+method value taken through a type parameter, which in an instance is a
+method the source does not name. Uses are not deduplicated: two uses of one
+function on one line are two entries, so a baseline counts both.
 
 Every record has its own `id`, and the facts are the same bytes on every run
 over the same code. A declared function has its plain name, such as
@@ -62,7 +75,9 @@ of that name the type declares itself, and the wrapper through which a
 generic body calls a method of a generic type. Such a function says what it
 is after the name, as in `(*pkg.U).m [wrapper for func (*other.T).m()]`.
 Compiler-made functions that are one thing built several times share one
-record.
+record. So do all bodies whose ids print alike: the instances of a generic
+function over two types of one name, each local to a function, are one
+record that holds the uses and unresolved calls of both.
 
 The Go front-end adds uses that no call expression spells out:
 
@@ -78,7 +93,14 @@ The Go front-end adds uses that no call expression spells out:
 - a use of an instance of a generic function is also a use of the generic
   function, so a rule names `pkg.F` or `(*pkg.T[E]).M` with the type
   parameters as declared, not `pkg.F[int]`; and the generic function uses
-  each of its instances (`via: instance`).
+  each of its instances (`via: instance`);
+- a use of an instance of a dependency's generic function, or of a method of
+  a dependency's generic type, references the methods of every type
+  argument as a conversion to an interface would (`kind: ref`,
+  `via: interface`, at the position of the use), since the body, which is
+  not analyzed, may convert a value of that type or call its methods through
+  the type parameter's constraint. A conversion of a dependency's generic
+  type to an interface does the same for its type arguments.
 
 ### Rules
 
@@ -126,7 +148,9 @@ of that file, and only one of them unless the exception says `count=N`
 Violations beyond the count stay findings. A count above the violations on
 the line is a finding too, so an exception shrinks with the code. A violation
 with an empty position is on no line, so no exception excuses it; only the
-baseline can hold it. An incomplete, expired, or unused exception is a
+baseline can hold it. That includes the call of the iterator in a
+`for range` over a function and a method value taken through a type
+parameter. An incomplete, expired, or unused exception is a
 finding.
 
 ## Fail-closed behavior
@@ -139,6 +163,19 @@ finding.
 - The Go front-end refuses a module with load or type errors.
 - A call to a function of the analyzed packages that has no Go body
   (assembly, `//go:linkname`) is unresolved.
+- Facts that do not hold as many records as `function_count` says are an
+  error. So are facts that name no analyzed package, facts in which a use
+  of any kind names a function that has no record and is not listed as
+  `unrecorded`, or one that is listed with an analyzed package and is not
+  unresolved, for want of a body, at the position of that use, and facts
+  that list a function that has a record as `unrecorded`. A record lost on
+  the way to `factlint` is found out as long as `function_count`,
+  `packages`, and `unrecorded` arrive as the front-end wrote them.
+  `factlint` cannot check those against the source: it trusts the front-end
+  for the package each `unrecorded` function is said to belong to, so a
+  function of an analyzed package that is listed with another package, or
+  with none, passes for one that has no record by right.
+- Each input file is one JSON value; anything after it is an error.
 
 ## Known limits
 
@@ -157,16 +194,23 @@ finding.
   hands it over: a function value where its value is taken, a method where
   its receiver, or a value that holds it, is converted to an interface. A
   value already inside an interface when it is handed over was converted
-  somewhere else, and is reachable from there. A method that a generic
-  dependency calls through a type parameter's constraint, with no interface
-  conversion in the analyzed packages, is not linked.
+  somewhere else, and is reachable from there. The methods of a type handed
+  to a generic dependency as a type argument are reachable from the function
+  that uses the instance, whether or not the dependency ever calls them.
 - One run covers one build configuration; code in files that its build
   constraints exclude is not analyzed.
 - A rule constrains one entry function, not every program root.
 - Exceptions have no maximum `until`, and `by` is free text; review is the
   guard.
-- Interface calls link to every implementation among the analyzed packages,
-  whether or not that implementation is ever constructed.
+- Interface calls link to the method of every type that implements the
+  interface, whichever body makes the call: every such method that the
+  analyzed packages declare, whether or not a value of that type is ever
+  made, and the methods of the other types (an instance of a generic type,
+  a type that has the method from an embedded field, a type of a
+  dependency) that a recorded body calls, converts to an interface, or
+  hands to a dependency. A call through the constraint of a type parameter
+  in a generic body links the same way, to every implementation of the
+  constraint; the instances of that body add the method each one calls.
 - A use of one instance of a generic function reaches every instance of it,
   through the generic function they share.
 - Calls through function values link to every function of that signature

@@ -10,6 +10,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -36,8 +37,20 @@ type facts struct {
 		// front-end's own terms; nothing here depends on it.
 		Build json.RawMessage `json:"build"`
 	} `json:"frontend"`
-	Functions []function `json:"functions"`
-	Allows    []allow    `json:"allows"`
+	// Packages are the packages whose function bodies the front-end
+	// analyzed; FunctionCount is how many records it meant to write.
+	Packages      []string   `json:"packages"`
+	FunctionCount *int       `json:"function_count"`
+	Functions     []function `json:"functions"`
+	// Unrecorded are the functions that uses name and no record describes,
+	// each with the package it belongs to.
+	Unrecorded []unrecorded `json:"unrecorded"`
+	Allows     []allow      `json:"allows"`
+}
+
+type unrecorded struct {
+	ID  string `json:"id"`
+	Pkg string `json:"pkg"`
 }
 
 type function struct {
@@ -57,6 +70,9 @@ type use struct {
 type unresolved struct {
 	At     string `json:"at"`
 	Reason string `json:"reason"`
+	// Target is the function without a body that a use at At names, if
+	// that is the reason.
+	Target string `json:"target"`
 }
 
 type allow struct {
@@ -155,6 +171,14 @@ func check(opts Options) ([]finding, error) {
 		return nil, fmt.Errorf("baseline: unsupported format %d", base.Format)
 	}
 
+	// The front-end counts its records before it writes them, so a writer
+	// that loses or repeats one is found out here.
+	if fc.FunctionCount == nil {
+		return nil, errors.New("facts: function_count is missing")
+	}
+	if len(fc.Functions) != *fc.FunctionCount {
+		return nil, fmt.Errorf("facts: %d function records, but the front-end counted %d", len(fc.Functions), *fc.FunctionCount)
+	}
 	byID := map[string]*function{}
 	known := map[string]bool{}
 	for i := range fc.Functions {
@@ -166,6 +190,45 @@ func check(opts Options) ([]finding, error) {
 		known[f.ID] = true
 		for _, u := range f.Uses {
 			known[u.Target] = true
+		}
+	}
+	// A use whose target has no record ends a path. That is right for a
+	// function of a dependency, whose body was never analyzed, and the facts
+	// list every such function with its package. A function of an analyzed
+	// package has a record, unless it has no body and its use is unresolved
+	// for that reason; anything else is a record that was lost.
+	// Facts that name no analyzed package would let every lost record pass
+	// for a function of a dependency.
+	if len(fc.Packages) == 0 {
+		return nil, errors.New("facts: packages is missing or empty")
+	}
+	analyzed := map[string]bool{}
+	for _, p := range fc.Packages {
+		analyzed[p] = true
+	}
+	pkgOf := map[string]string{}
+	for _, n := range fc.Unrecorded {
+		if _, listed := pkgOf[n.ID]; listed {
+			return nil, fmt.Errorf("facts: %q is listed as unrecorded twice", n.ID)
+		}
+		if byID[n.ID] != nil {
+			return nil, fmt.Errorf("facts: %q has a record and is listed as unrecorded", n.ID)
+		}
+		pkgOf[n.ID] = n.Pkg
+	}
+	for i := range fc.Functions {
+		f := &fc.Functions[i]
+		for _, u := range f.Uses {
+			if byID[u.Target] != nil {
+				continue
+			}
+			pkg, listed := pkgOf[u.Target]
+			if !listed {
+				return nil, fmt.Errorf("facts: %s uses %q, which has no record and is not listed as unrecorded; the front-end left it out", f.ID, u.Target)
+			}
+			if analyzed[pkg] && !slices.ContainsFunc(f.Unresolved, func(n unresolved) bool { return n.Target == u.Target && n.At == u.At }) {
+				return nil, fmt.Errorf("facts: %s uses %q of the analyzed package %q, which has no record and is not unresolved there; the front-end left it out", f.ID, u.Target, pkg)
+			}
 		}
 	}
 
@@ -397,6 +460,10 @@ func load(path string, into any) error {
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(into); err != nil {
 		return fmt.Errorf("%s: %w", path, err)
+	}
+	// The file is one value: anything after it would otherwise go unread.
+	if _, err := dec.Token(); err != io.EOF {
+		return fmt.Errorf("%s: unexpected data after the JSON value", path)
 	}
 	return nil
 }

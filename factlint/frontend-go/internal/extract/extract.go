@@ -16,10 +16,10 @@
 // stand for.
 //
 // Known limit: dependencies are loaded without bodies. Code that a
-// dependency calls back (a function value or a method of a value handed to
-// it) is reachable only from the function that hands it over, and a
-// function of the analyzed packages that only a dependency calls is not
-// reachable at all.
+// dependency calls back (a function value, or a method of a value or of a
+// type argument handed to it) is reachable only from the function that
+// hands it over, and a function of the analyzed packages that only a
+// dependency calls is not reachable at all.
 package extract
 
 import (
@@ -37,7 +37,6 @@ import (
 	"sort"
 	"strings"
 
-	"golang.org/x/tools/go/callgraph/cha"
 	"golang.org/x/tools/go/packages"
 	"golang.org/x/tools/go/ssa"
 	"golang.org/x/tools/go/ssa/ssautil"
@@ -46,10 +45,28 @@ import (
 
 // Facts is the factlint facts document, format 1.
 type Facts struct {
-	Format    int        `json:"format"`
-	Frontend  Frontend   `json:"frontend"`
-	Functions []Function `json:"functions"`
-	Allows    []Allow    `json:"allows"`
+	Format   int      `json:"format"`
+	Frontend Frontend `json:"frontend"`
+	// Packages are the analyzed packages: every function of theirs that has
+	// a body has a record. FunctionCount is the number of records, so that
+	// a reader can tell when one was lost on the way.
+	Packages      []string   `json:"packages"`
+	FunctionCount int        `json:"function_count"`
+	Functions     []Function `json:"functions"`
+	// Unrecorded lists every function that a use names and no record
+	// describes.
+	Unrecorded []Unrecorded `json:"unrecorded"`
+	Allows     []Allow      `json:"allows"`
+}
+
+// Unrecorded is a function without a record. Pkg is the package it belongs
+// to: the one that declares it or the generic function it is an instance
+// of. The method of an interface, which is no function body anywhere, has
+// none. A reader expects no record of a function of a package that was not
+// analyzed, nor of one that has no body and is unresolved where it is used.
+type Unrecorded struct {
+	ID  string `json:"id"`
+	Pkg string `json:"pkg"`
 }
 
 // Frontend names the producer and how far its facts can be trusted.
@@ -85,9 +102,12 @@ type Use struct {
 }
 
 // Unresolved is a call whose callee the extractor could not determine.
+// Target is set when the reason is that the function a use at At names has
+// no body.
 type Unresolved struct {
 	At     string `json:"at"`
 	Reason string `json:"reason"`
+	Target string `json:"target"`
 }
 
 // Allow is a //factlint:allow comment, passed through unvalidated. Covers is
@@ -172,11 +192,21 @@ func Run(dir string, tags, patterns []string) (*Facts, error) {
 
 	prog, ssaPkgs := ssautil.Packages(pkgs, ssa.InstantiateGenerics)
 	prog.Build()
-	graph := cha.CallGraph(prog)
 	analyzed := map[*ssa.Package]*packages.Package{}
 	for i, p := range ssaPkgs {
 		if p != nil {
 			analyzed[p] = pkgs[i]
+		}
+	}
+
+	// fns are the functions to record, and queue those of them whose bodies
+	// are still to be searched for more.
+	fns := map[*ssa.Function]bool{}
+	var queue []*ssa.Function
+	enqueue := func(fn *ssa.Function) {
+		if fn != nil && !fns[fn] {
+			fns[fn] = true
+			queue = append(queue, fn)
 		}
 	}
 
@@ -215,6 +245,10 @@ func Run(dir string, tags, patterns []string) (*Facts, error) {
 			if m == nil {
 				continue
 			}
+			// A value of the type can be in an interface, so every method
+			// in its method set can be the callee of an interface call, the
+			// compiler-made ones included: they are recorded with the rest.
+			enqueue(m)
 			// A method matters when the analyzed packages declare it, or when
 			// it is the compiler-made wrapper for a method of an embedded
 			// interface, behind which any implementation may stand. Any
@@ -229,6 +263,13 @@ func Run(dir string, tags, patterns []string) (*Facts, error) {
 		case *types.Named:
 			elem(types.NewPointer(t)) // an addressable value gives a pointer, with its methods
 			elem(t.Underlying())
+			// The methods of a dependency's generic type can make a value
+			// of a type argument that no value of the type holds.
+			if pkg := t.Obj().Pkg(); pkg != nil && analyzed[prog.Package(pkg)] == nil {
+				for i := range t.TypeArgs().Len() {
+					elem(t.TypeArgs().At(i))
+				}
+			}
 		case *types.Pointer:
 			elem(t.Elem())
 		case *types.Slice:
@@ -277,17 +318,27 @@ func Run(dir string, tags, patterns []string) (*Facts, error) {
 		return out
 	}
 
+	// handed lists the methods that fn's type arguments carry with them,
+	// when fn is an instance of a generic function or method of a
+	// dependency. Its body is not analyzed, and may convert a value of a
+	// type argument to an interface, or call a method through the
+	// constraint of a type parameter: a use of fn hands it those methods as
+	// a conversion would.
+	handed := func(fn *ssa.Function) []*ssa.Function {
+		if fn.Origin() == nil || analyzed[home(fn)] != nil {
+			return nil
+		}
+		var out []*ssa.Function
+		for _, t := range fn.TypeArgs() {
+			out = append(out, implemented(t)...)
+		}
+		return out
+	}
+
 	// The functions to record: everything ssautil finds, plus what it leaves
 	// out. It skips the methods of generic types, which rules name, and
-	// whatever only those bodies mention or hand over.
-	fns := map[*ssa.Function]bool{}
-	var queue []*ssa.Function
-	enqueue := func(fn *ssa.Function) {
-		if fn != nil && !fns[fn] {
-			fns[fn] = true
-			queue = append(queue, fn)
-		}
-	}
+	// whatever only those bodies mention or hand over. Every body found is
+	// linked the same way, whoever found it.
 	for fn := range ssautil.AllFunctions(prog) {
 		enqueue(fn)
 	}
@@ -307,6 +358,9 @@ func Run(dir string, tags, patterns []string) (*Facts, error) {
 		if origin := fn.Origin(); origin != nil {
 			instances[origin] = append(instances[origin], fn)
 		}
+		for _, m := range handed(fn) {
+			enqueue(m)
+		}
 		for _, b := range fn.Blocks {
 			for _, instr := range b.Instrs {
 				for _, op := range instr.Operands(nil) {
@@ -321,6 +375,34 @@ func Run(dir string, tags, patterns []string) (*Facts, error) {
 				}
 			}
 		}
+	}
+
+	// Methods by name, the possible callees of an interface call: it runs
+	// the method of that name of any type that implements the interface.
+	// A generic method is none; its instances stand for it.
+	methodsByID := map[string][]*ssa.Function{}
+	for fn := range fns {
+		if obj, ok := fn.Object().(*types.Func); ok && fn.Signature.Recv() != nil && (fn.TypeParams().Len() == 0 || len(fn.TypeArgs()) > 0) {
+			methodsByID[obj.Id()] = append(methodsByID[obj.Id()], fn)
+		}
+	}
+	type abstractMethod struct {
+		iface *types.Interface
+		id    string
+	}
+	implementations := map[abstractMethod][]*ssa.Function{}
+	implementing := func(call *ssa.CallCommon) []*ssa.Function {
+		key := abstractMethod{call.Value.Type().Underlying().(*types.Interface), call.Method.Id()}
+		out, ok := implementations[key]
+		if !ok {
+			for _, m := range methodsByID[key.id] {
+				if types.Implements(m.Signature.Recv().Type(), key.iface) {
+					out = append(out, m)
+				}
+			}
+			implementations[key] = out
+		}
+		return out
 	}
 
 	// Functions whose value is taken, grouped by signature: the only possible
@@ -483,8 +565,14 @@ func Run(dir string, tags, patterns []string) (*Facts, error) {
 		return found
 	}
 
-	facts := &Facts{Format: 1, Frontend: Frontend{Language: "go", Precision: "typed", Build: build}, Functions: []Function{}, Allows: []Allow{}}
+	facts := &Facts{Format: 1, Frontend: Frontend{Language: "go", Precision: "typed", Build: build}, Packages: []string{}, Functions: []Function{}, Unrecorded: []Unrecorded{}, Allows: []Allow{}}
+	for _, p := range analyzed {
+		facts.Packages = append(facts.Packages, p.PkgPath)
+	}
+	sort.Strings(facts.Packages)
 	records := map[string]*Function{}
+	// used holds every function a use names, with its package.
+	used := map[Unrecorded]bool{}
 	for fn := range fns {
 		if len(fn.Blocks) == 0 {
 			continue
@@ -495,21 +583,29 @@ func Run(dir string, tags, patterns []string) (*Facts, error) {
 		// add records a use of target. With once, it records each name only
 		// the first time, for uses that would otherwise repeat at one place.
 		add := func(target *ssa.Function, pos, kind, via string, once map[string]bool) {
-			use := func(name string) {
-				if !once[name] {
-					body.Uses = append(body.Uses, Use{Target: name, At: pos, Kind: kind, Via: via})
-				}
-				if once != nil {
-					once[name] = true
+			use := func(target *ssa.Function, kind, via string) {
+				// A rule names a generic function without type arguments,
+				// so a use of an instance is one of the generic function too.
+				for _, target := range []*ssa.Function{target, target.Origin()} {
+					if target == nil {
+						continue
+					}
+					name := id(target)
+					if !once[name] {
+						if len(target.Blocks) == 0 && analyzed[home(target)] != nil {
+							body.Unresolved = append(body.Unresolved, Unresolved{At: pos, Reason: name + " has no Go body (assembly or //go:linkname)", Target: name})
+						}
+						body.Uses = append(body.Uses, Use{Target: name, At: pos, Kind: kind, Via: via})
+						used[Unrecorded{ID: name, Pkg: pkgPath(target)}] = true
+					}
+					if once != nil {
+						once[name] = true
+					}
 				}
 			}
-			if len(target.Blocks) == 0 && analyzed[home(target)] != nil && !once[id(target)] {
-				body.Unresolved = append(body.Unresolved, Unresolved{At: pos, Reason: id(target) + " has no Go body (assembly or //go:linkname)"})
-			}
-			use(id(target))
-			// A rule names a generic function without type arguments.
-			if origin := target.Origin(); origin != nil {
-				use(id(origin))
+			use(target, kind, via)
+			for _, m := range handed(target) {
+				use(m, "ref", "interface")
 			}
 		}
 		// A function runs only after its package is initialized, and that
@@ -524,13 +620,6 @@ func Run(dir string, tags, patterns []string) (*Facts, error) {
 		for _, instance := range instances[fn] {
 			if use := (Use{Target: id(instance), At: "", Kind: "call", Via: "instance"}); !slices.Contains(body.Uses, use) {
 				body.Uses = append(body.Uses, use)
-			}
-		}
-		if node := graph.Nodes[fn]; node != nil {
-			for _, e := range node.Out {
-				if e.Site != nil && e.Site.Common().IsInvoke() {
-					add(e.Callee.Func, at(e.Site.Pos()), "call", "interface", nil)
-				}
 			}
 		}
 		// A reference is recorded where the source writes the function's
@@ -548,6 +637,10 @@ func Run(dir string, tags, patterns []string) (*Facts, error) {
 					switch callee := cc.StaticCallee(); {
 					case cc.IsInvoke():
 						body.Uses = append(body.Uses, Use{Target: cc.Method.FullName(), At: at(instr.Pos()), Kind: "call", Via: "interface"})
+						used[Unrecorded{ID: cc.Method.FullName()}] = true
+						for _, m := range implementing(cc) {
+							add(m, at(instr.Pos()), "call", "interface", nil)
+						}
 					case callee != nil:
 						add(callee, at(instr.Pos()), "call", "static", nil)
 						if name := id(callee); name == "(reflect.Value).Call" || name == "(reflect.Value).CallSlice" {
@@ -623,6 +716,13 @@ func Run(dir string, tags, patterns []string) (*Facts, error) {
 		facts.Functions = append(facts.Functions, *rec)
 	}
 	sort.Slice(facts.Functions, func(i, j int) bool { return facts.Functions[i].ID < facts.Functions[j].ID })
+	facts.FunctionCount = len(facts.Functions)
+	for fn := range used {
+		if records[fn.ID] == nil {
+			facts.Unrecorded = append(facts.Unrecorded, fn)
+		}
+	}
+	slices.SortFunc(facts.Unrecorded, func(a, b Unrecorded) int { return strings.Compare(a.ID, b.ID) })
 
 	for _, p := range pkgs {
 		for _, file := range p.Syntax {
@@ -686,6 +786,15 @@ func home(fn *ssa.Function) *ssa.Package {
 		return origin.Pkg
 	}
 	return nil
+}
+
+// pkgPath names the package fn belongs to: its home. A compiler-made wrapper
+// has none; it always has a body, and so a record.
+func pkgPath(fn *ssa.Function) string {
+	if pkg := home(fn); pkg != nil {
+		return pkg.Pkg.Path()
+	}
+	return ""
 }
 
 // referenced lists the functions instr uses as values rather than calls.

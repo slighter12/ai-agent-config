@@ -25,3 +25,25 @@ func EntryMethod() string { return fmt.Sprint(opaque{}) }
 func hand(a, b func(mw.Handler) mw.Handler) {}
 
 func EntryRefs() { hand(capture, capture) }
+
+type mute struct{}
+
+func (mute) Do()
+
+type still struct{}
+
+func (still) Do()
+
+func Print[T any](x T) string { return fmt.Sprint(x) }
+
+// Two types of one name make two instances of Print of one name. Each hands
+// fmt a method without a body, and not the same one.
+func LocalMute() string {
+	type local struct{ mute }
+	return Print(local{})
+}
+
+func LocalStill() string {
+	type local struct{ still }
+	return Print(local{})
+}
