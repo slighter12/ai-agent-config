@@ -143,7 +143,7 @@ One instance can be noise; a repeated pattern is the signal.
 ## Going Deeper
 
 * Before deciding how a dependency crosses a seam (its category, and whether tests replace it or layer over it), read [DEEPENING.md](DEEPENING.md).
-* Before proposing, approving, or reviewing an interface, screen it against [DESIGN-RED-FLAGS.md](DESIGN-RED-FLAGS.md).
+* Before proposing, approving, or reviewing an interface, check that each piece of state has one owner, each task has one way to do it, and callers need to know least.
 * When a Scrap Signal fired, the interface is exported across packages or modules, or the user asks for alternative designs, read [DESIGN-IT-TWICE.md](DESIGN-IT-TWICE.md) and follow its process.
 
 Use provider-native subagents when their isolation or parallelism justifies the coordination cost. Otherwise produce the same independent designs sequentially in the current session, resetting to the stated constraints for each design before comparing them.

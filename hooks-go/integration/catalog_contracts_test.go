@@ -578,20 +578,18 @@ func TestTidyAndUnslopPreserveBehaviorAndMeaning(t *testing.T) {
 	mustContain(t, pr, "Before finalizing the body, use the `unslop` skill on it")
 }
 
-// code-review names the red flags but keeps their criteria in one place, so a
-// reviewer has to read the codebase-design reference instead of a stale copy.
-func TestCodeReviewReadsDesignRedFlagsInsteadOfACopy(t *testing.T) {
+// code-review and codebase-design carry the same one-sentence design test in
+// place of the red-flag reference file upstream deleted.
+func TestCodeReviewCarriesTheDesignTestInline(t *testing.T) {
 	repoRoot := filepath.Clean(filepath.Join("..", ".."))
+	const designTest = "each piece of state has one owner, each task has one way to do it, and callers need to know least"
 	review := readFile(t, filepath.Join(repoRoot, "skills", "code-review", "SKILL.md"))
-	flags := readFile(t, filepath.Join(repoRoot, "skills", "codebase-design", "DESIGN-RED-FLAGS.md"))
-	mustContain(t, review, "use the `codebase-design` skill and read its `DESIGN-RED-FLAGS.md` before writing the Standards report")
-	mustNotContain(t, review, "give the state one owner")
-	for _, flag := range []string{
-		"Shallow Module", "Information Leakage", "Temporal Decomposition", "Pass-Through Method",
-		"Split Ownership", "Two Ways to Do One Task", "Importable Internals", "Hand-Synced List",
-	} {
-		mustContain(t, review, flag)
-		mustContain(t, flags, "## "+flag)
+	mustContain(t, review, designTest)
+	mustNotContain(t, review, "DESIGN-RED-FLAGS.md")
+	for _, name := range []string{"SKILL.md", "DESIGN-IT-TWICE.md"} {
+		design := readFile(t, filepath.Join(repoRoot, "skills", "codebase-design", name))
+		mustContain(t, design, designTest)
+		mustNotContain(t, design, "DESIGN-RED-FLAGS.md")
 	}
 }
 
