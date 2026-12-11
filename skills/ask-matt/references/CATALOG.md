@@ -22,6 +22,7 @@ User-invoked skills load only after explicit invocation. Model-invoked skills ma
 | `retro` | Graduate session friction into checks, standards, and project rules. | upstream |
 | `mcp-builder-go` | Design a current-protocol MCP server in Go with project-fit dependencies. | local extension |
 | `step-back` | Reassess a task that keeps growing through patches before continuing. | local extension |
+| `interleaving-audit` | Read one risky flow for defects that appear only when steps run in a bad order. | local extension |
 
 ## Model-invoked
 
