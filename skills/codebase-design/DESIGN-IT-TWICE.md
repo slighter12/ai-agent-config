@@ -40,7 +40,7 @@ Each design outputs:
 
 ### 3. Present and compare
 
-Screen each design against [DESIGN-RED-FLAGS.md](DESIGN-RED-FLAGS.md) first; revise or drop a design that raises a flag, and say which flag.
+First check that in each design each piece of state has one owner, each task has one way to do it, and callers need to know least; revise or drop a design that fails, and say why.
 
 Present designs sequentially so the user can absorb each one, then compare them in prose. Contrast by **depth** (leverage at the interface), **locality** (where change concentrates), and **seam placement**, using these concrete checks:
 

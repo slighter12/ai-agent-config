@@ -25,7 +25,7 @@ For a quick ballpark the user asked for, one run is enough. Still check question
 You own the measurement story. Tie every fix to a measurement, don't read source instead of measuring.
 
 1. Capture a baseline trace. Vet the baseline, and each later number, with the questions above.
-2. Use the `how` skill to ground hypotheses. Don't claim a perf ceiling without running it first. Try the performance mantras in order, cheapest first:
+2. Trace the code to ground hypotheses. Don't claim a perf ceiling without running it first. Try the performance mantras in order, cheapest first:
    1. Don't do it. Stop work whose result nothing uses rather than cheapening it.
    2. Do it, but don't do it again (cache or memoize).
    3. Do it less.
