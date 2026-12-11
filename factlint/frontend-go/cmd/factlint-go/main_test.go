@@ -54,23 +54,17 @@ func TestCommandWritesTheFactsRunReturns(t *testing.T) {
 	bin := build(t, ".", ".")
 	for _, tt := range []struct {
 		dir, tags string
-		derived   bool
 		patterns  []string
 	}{
-		{"cases", "prod", true, []string{"./..."}},
-		{"app", "", true, []string{"./cmd/..."}},
-		{"dep/user", "", true, []string{"./..."}},
-		{"cases", "prod", false, []string{"./..."}},
-		{"dep/user", "", false, []string{"./..."}},
+		{"cases", "prod", []string{"./..."}},
+		{"app", "", []string{"./cmd/..."}},
+		{"dep/user", "", []string{"./..."}},
 	} {
-		want, err := extract.Run(testdata+tt.dir, strings.Split(tt.tags, ","), tt.patterns, tt.derived)
+		want, err := extract.Run(testdata+tt.dir, strings.Split(tt.tags, ","), tt.patterns)
 		if err != nil {
 			t.Fatal(err)
 		}
 		args := []string{"-dir", testdata + tt.dir, "-tags", tt.tags}
-		if tt.derived {
-			args = append(args, "-derived")
-		}
 		stdout, stderr, code := run(t, bin, append(args, tt.patterns...)...)
 		if code != 0 || stderr != "" {
 			t.Fatalf("%s: exit code %d, stderr %q", tt.dir, code, stderr)
@@ -146,10 +140,8 @@ func TestFactlintAcceptsTheFactsTheCommandWrites(t *testing.T) {
 		// wantOut is the whole output when it ends a line, else a part of it.
 		wantOut, wantErr string
 	}{
-		{"cases", reach("forbid-reach", "cases/generic.EntryShow", "cases/mw.CaptureBody"), 1, "generic/generic.go:33:45: rule: fix it [cases/generic.EntryShow -> cases/generic.Show[cases/generic.loud] -> (cases/generic.loud).String -> cases/mw.CaptureBody]", ""},
-		{"app", reach("forbid-reach", "app/worker.NewServer", "app/mw.CaptureBody"), 1, "worker/worker.go:27:11: rule: fix it", ""},
-		{"dep/user", reach("forbid-reach", "depuser/use.Show", "depuser/mw.Capture"), 1, "use/use.go:12:38: rule: fix it [depuser/use.Show -> (depuser/use.Q).String -> depuser/mw.Capture]", ""},
-		{"dep/user", reach("forbid-reach", "depuser/use.None", "depuser/mw.Capture"), 0, "", ""},
+		// The kind forbid-reach was removed.
+		{"app", reach("forbid-reach", "app/worker.NewServer", "app/mw.CaptureBody"), 2, "", `factlint: rule "rule": unknown kind "forbid-reach": it was removed`},
 
 		// forbid-use: the uses the source of the scope writes. The body of
 		// a generic function counts once, whatever its instances.
@@ -177,8 +169,8 @@ func TestFactlintAcceptsTheFactsTheCommandWrites(t *testing.T) {
 				edges + "47:58: rule: fix it [cases/edges.Dynamic -> (cases/edges.Doer).Do]\n" +
 				edges + "57:70: rule: fix it [cases/edges.InterfaceBoth -> (cases/edges.Doer).Do]\n" +
 				edges + "57:79: rule: fix it [cases/edges.InterfaceBoth -> (cases/edges.Doer).Do]\n", ""},
-		// The package initializer is no use anybody wrote.
-		{"cases", use("package", "cases/edges", "cases/edges.init"), 0, "", ""},
+		// No source writes a use of the package initializer, nor can one.
+		{"cases", use("package", "cases/edges", "cases/edges.init"), 2, "", `factlint: rule "rule": target "cases/edges.init" is the initializer of package "cases/edges"`},
 		{"cases", use("package", "cases/initfunc", "cases/mw.CaptureBody"), 1, "initfunc/initfunc.go:7:39: rule: fix it [cases/initfunc.init#1 -> cases/mw.CaptureBody]\n", ""},
 		{"cases", use("package", "cases/initvar", "cases/mw.CaptureBody"), 1, "initvar/initvar.go:6:29: rule: fix it [cases/initvar.init -> cases/mw.CaptureBody]\n", ""},
 
@@ -245,13 +237,11 @@ func TestFactlintAcceptsTheFactsTheCommandWrites(t *testing.T) {
 		{"dep/user", use("package", "depuser/use", "deplib/d.Show[depuser/use.Q]"), 2, "", made("deplib/d.Show[depuser/use.Q]", "deplib/d.Show")},
 		{"dep/user", reach("forbid-static-reach", "depuser/use.Box", "(deplib/d.Box[depuser/use.Q]).String"), 2, "", made("(deplib/d.Box[depuser/use.Q]).String", "(deplib/d.Box[T]).String")},
 		{"dep/user", use("function", "depuser/use.Ref", "deplib/d.Show"), 1, "use/use.go:26:38: rule: fix it [depuser/use.Ref -> deplib/d.Show]\n", ""},
-		// forbid-reach follows what the compiler makes.
-		{"dep/user", reach("forbid-reach", "depuser/use.Ref", "deplib/d.Show[depuser/use.Q]"), 1, "use/use.go:26:38: rule: fix it [depuser/use.Ref -> deplib/d.Show[depuser/use.Q]]\n", ""},
 		// A method that an interface has from one it embeds is named where
 		// it is declared.
 		{"cases", use("package", "cases/written", "(cases/written.CloseRunner).CloseWritten"), 2, "", embedded("(cases/written.CloseRunner).CloseWritten", "(cases/written.Closer).CloseWritten")},
 		{"cases", reach("forbid-static-reach", "cases/written.Closes", "(cases/written.GetLister[Z]).Fetch"), 2, "", embedded("(cases/written.GetLister[Z]).Fetch", "(cases/written.Getter[X]).Fetch")},
-		{"cases", reach("forbid-reach", "cases/written.Closes", "(io.ReadWriter).Read"), 2, "", embedded("(io.ReadWriter).Read", "(io.Reader).Read")},
+		{"cases", reach("forbid-static-reach", "cases/written.Closes", "(io.ReadWriter).Read"), 2, "", embedded("(io.ReadWriter).Read", "(io.Reader).Read")},
 		{"cases", use("package", "cases/written", "(cases/written.Closer).CloseWritten"), 1, written + "163:16: rule: fix it [cases/written.Closes -> (cases/written.Closer).CloseWritten]\n", ""},
 		// A dependency declares, for a rule, what it exports.
 		{"cases", use("package", "cases/written", "os.hostname"), 2, "", `factlint: rule "rule": target "os.hostname" is not in the facts`},
@@ -300,9 +290,8 @@ func TestFactlintAcceptsTheFactsTheCommandWrites(t *testing.T) {
 		{"cases", use("package", "cases/written", "cases/nobody.Idle"), 0, "", ""},
 		{"cases", use("package", "cases/written", "(cases/written.Lister[X]).List"), 0, "", ""},
 		{"cases", reach("forbid-static-reach", "cases/written.Passed", "os.Getenv"), 0, "", note("cases/written.Passed", 4)},
-		{"cases", reach("forbid-reach", "cases/edges.StaticCall", "os.Getenv"), 0, "", ""},
 		{"cases", use("package", "cases/written", "os.Getenvv"), 2, "", `factlint: rule "rule": target "os.Getenvv" is not in the facts`},
-		{"cases", reach("forbid-reach", "cases/edges.StaticCall", "os.Getenvv"), 2, "", `factlint: rule "rule": target "os.Getenvv" is not in the facts`},
+		{"cases", reach("forbid-static-reach", "cases/edges.StaticCall", "os.Getenvv"), 2, "", `factlint: rule "rule": target "os.Getenvv" is not in the facts`},
 		{"cases", use("package", "cases/written", "(cases/written.Lister[int]).List"), 2, "", `factlint: rule "rule": target "(cases/written.Lister[int]).List" is not in the facts`},
 
 		// A function literal handed to another function is referenced, and
@@ -319,11 +308,6 @@ func TestFactlintAcceptsTheFactsTheCommandWrites(t *testing.T) {
 		{"cases", reach("forbid-static-reach", "cases/written.ReflectsFirst", capture), 0, "", note("cases/written.ReflectsFirst", 3, 0, 0, 1)},
 		{"cases", reach("forbid-static-reach", "cases/written.EachRunner", capture), 1,
 			written + "105:44: rule: fix it [cases/written.EachRunner -> cases/written.Each[cases/written.runner] -> (cases/written.runner).RunWritten -> cases/mw.CaptureBody]\n", note("cases/written.EachRunner", 5)},
-		// forbid-reach follows all of those.
-		{"cases", reach("forbid-reach", "cases/edges.InterfaceCall", "(cases/edges.impl).Do"), 1, edges + "26:34: rule: fix it [cases/edges.InterfaceCall -> (cases/edges.impl).Do]", ""},
-		{"cases", reach("forbid-reach", "cases/edges.Convert", "(cases/edges.impl).Do"), 1, edges + "34:6: rule: fix it [cases/edges.Convert -> (cases/edges.impl).Do]", ""},
-		{"cases", reach("forbid-reach", "cases/edges.FuncValue", "cases/edges.target"), 1, edges + "36:34: rule: fix it [cases/edges.FuncValue -> cases/edges.target]", ""},
-		{"cases", reach("forbid-reach", "cases/initfunc.Entry", "cases/mw.CaptureBody"), 1, "initfunc/initfunc.go:7:39: rule: fix it [cases/initfunc.Entry -> cases/initfunc.init -> cases/initfunc.init#1 -> cases/mw.CaptureBody]", ""},
 
 		// The method of an interface without a name is named through the
 		// interface as written: two such interfaces are two targets, and a
@@ -341,7 +325,7 @@ func TestFactlintAcceptsTheFactsTheCommandWrites(t *testing.T) {
 		// A method that a named interface has from an interface without a
 		// name that it embeds is named through the latter.
 		{"cases", use("package", "cases/unnamed", "(cases/unnamed.Lit).LM"), 2, "", embedded("(cases/unnamed.Lit).LM", "(interface{LM()}).LM")},
-		{"cases", reach("forbid-reach", "cases/unnamed.CallLit", "(cases/unnamed.Lit).LM"), 2, "", embedded("(cases/unnamed.Lit).LM", "(interface{LM()}).LM")},
+		{"cases", reach("forbid-static-reach", "cases/unnamed.CallLit", "(cases/unnamed.Lit).LM"), 2, "", embedded("(cases/unnamed.Lit).LM", "(interface{LM()}).LM")},
 		{"cases", use("package", "cases/unnamed", "(interface{Unused()}).Unused"), 0, "", ""},
 		// The method of the builtin error is a target, used or not. It is
 		// the call through the interface; the method of a type that is an
@@ -383,7 +367,7 @@ func TestFactlintAcceptsTheFactsTheCommandWrites(t *testing.T) {
 				"aliased/v1/v1.go:38:46: rule: fix it [cases/aliased/v1.Twins -> (cases/aliased/v1.Rule).Twin]\n", ""},
 		{"cases", use("package", "cases/aliased/v1", "(cases/aliased/v1.Same).Twin"), 2, "", aliased("target", "(cases/aliased/v1.Same).Twin", "(cases/aliased/v1.Rule).Twin")},
 		{"cases", reach("forbid-static-reach", "cases/aliased/v1.Twins", "(*cases/aliased/v1alpha1.Rule).Doc"), 2, "", aliased("target", "(*cases/aliased/v1alpha1.Rule).Doc", "(cases/aliased/v1.Rule).Doc")},
-		{"cases", reach("forbid-reach", "(*cases/promoted/byalias.UA).m", capture), 2, "", aliased("entry", "(*cases/promoted/byalias.UA).m", "(*cases/promoted/byalias.U).m")},
+		{"cases", reach("forbid-static-reach", "(*cases/promoted/byalias.UA).m", capture), 2, "", aliased("entry", "(*cases/promoted/byalias.UA).m", "(*cases/promoted/byalias.U).m")},
 		{"dep/user", use("package", "depuser/use", "(deplib/d.Boxed).String"), 2, "", aliased("target", "(deplib/d.Boxed).String", "(deplib/d.Box[T]).String")},
 		// A generic function reached only through the function the compiler
 		// makes to hand it the type parameters of its caller makes its calls
@@ -392,58 +376,59 @@ func TestFactlintAcceptsTheFactsTheCommandWrites(t *testing.T) {
 		{"cases", reach("forbid-static-reach", "cases/instwrap.Caller", capture), 0, "", note("cases/instwrap.Caller", 3, 1)},
 		{"cases", reach("forbid-static-reach", "cases/instwrap.CallerOfBoth", capture), 0, "", note("cases/instwrap.CallerOfBoth", 4, 1)},
 		// A method without a body that an instance both references and
-		// converts at no position is one use the search stops at, with
-		// derived uses and without.
+		// converts at no position is one use the search stops at.
 		{"cases", reach("forbid-static-reach", "cases/nobody.EntryStringer", capture), 0, "", note("cases/nobody.EntryStringer", 5, 1, 2)},
-		// A function that only a use the front-end derives names, such as
-		// the initializer of a dependency, is no target of the kinds that
-		// keep to what the source writes, with derived uses or without; it
-		// is one of forbid-reach.
+		// The initializer of a dependency is no function the source names.
 		{"cases", use("package", "cases/nobody", "fmt.init"), 2, "", `factlint: rule "rule": target "fmt.init" is not in the facts as a function that the source names or that is declared; `},
 		{"cases", reach("forbid-static-reach", "cases/nobody.EntryMethod", "fmt.init"), 2, "", `factlint: rule "rule": target "fmt.init" is not in the facts as a function that the source names or that is declared; `},
-		{"cases", reach("forbid-reach", "cases/nobody.EntryMethod", "fmt.init"), 1, "rule: fix it [cases/nobody.EntryMethod -> cases/nobody.init -> fmt.init]", ""},
+		// Nor is a method of a dependency, not exported, that only a body
+		// the compiler makes calls: here the method of the pointer that
+		// stands for it. No source of the analyzed packages can name it, so
+		// a rule on it could never fail, and the wrapper names it as no
+		// function to name instead.
+		{"cases", use("package", "cases/nested", "(time.Duration).format"), 2, "", `factlint: rule "rule": target "(time.Duration).format" is not in the facts as a function that the source names or that is declared; `},
+		{"cases", reach("forbid-static-reach", "cases/nested.Dependency", "(*time.Duration).format"), 2, "",
+			`factlint: rule "rule": target "(*time.Duration).format" is a function the compiler makes, which no source names, so the rule could never fail; it stands for "(time.Duration).format", which no source can name either` + "\n"},
+		// No source can call or reference a package initializer, an init
+		// function, or a function without a name, so none of them is a
+		// target. Each is a scope, and an entry, that holds what its source
+		// writes.
+		{"cases", use("package", "cases/initvar", "cases/initvar.init"), 2, "",
+			`factlint: rule "rule": target "cases/initvar.init" is the initializer of package "cases/initvar", which no source can call or reference, so the rule could never fail; `},
+		{"cases", reach("forbid-static-reach", "cases/initfunc.Entry", "cases/initfunc.init#1"), 2, "",
+			`factlint: rule "rule": target "cases/initfunc.init#1" is an init function, which no source can call or reference, so the rule could never fail; `},
+		{"cases", use("package", "cases/written", "cases/written._"), 2, "",
+			`factlint: rule "rule": target "cases/written._" is a function without a name, which no source can call or reference, so the rule could never fail; `},
+		{"cases", use("function", "cases/initfunc.init#1", capture), 1, "initfunc/initfunc.go:7:39: rule: fix it [cases/initfunc.init#1 -> cases/mw.CaptureBody]\n", ""},
+		{"cases", use("function", "cases/initvar.init", capture), 1, "initvar/initvar.go:6:29: rule: fix it [cases/initvar.init -> cases/mw.CaptureBody]\n", ""},
+		{"cases", use("function", "cases/written._", capture), 1, written + "50:40: rule: fix it [cases/written._ -> cases/mw.CaptureBody]\n", ""},
+		{"cases", reach("forbid-static-reach", "cases/initfunc.init#1", capture), 1, "initfunc/initfunc.go:7:39: rule: fix it [cases/initfunc.init#1 -> cases/mw.CaptureBody]\n", note("cases/initfunc.init#1", 2)},
 	} {
-		// forbid-reach follows the uses the front-end derives, and refuses
-		// facts without them; the other kinds find the same with them and
-		// without.
-		for _, derived := range []bool{false, true} {
-			stdout, stderr, code := factlintOn(t, frontend, factlint, tt.dir, derived, tt.rule)
-			if tt.rule["kind"] == "forbid-reach" && !derived {
-				if want := "factlint: rule \"rule\": forbid-reach follows the uses the front-end derives, and these facts hold none; write them with factlint-go -derived\n"; code != 2 || stdout != "" || stderr != want {
-					t.Errorf("%s, %v, without -derived: exit code %d, want 2\nstdout: %s\nstderr: %s\nwant:   %s", tt.dir, tt.rule, code, stdout, stderr, want)
-				}
-				continue
-			}
-			whole := tt.wantOut == "" || strings.HasSuffix(tt.wantOut, "\n")
-			if code != tt.wantCode || !strings.Contains(stdout, tt.wantOut) || whole && stdout != tt.wantOut || !strings.HasPrefix(stderr, tt.wantErr) || tt.wantErr == "" && stderr != "" {
-				t.Errorf("%s, %v, derived %v: exit code %d, want %d\nstdout: %s\nwant:   %s\nstderr: %s\nwant:   %s", tt.dir, tt.rule, derived, code, tt.wantCode, stdout, tt.wantOut, stderr, tt.wantErr)
-			}
+		stdout, stderr, code := factlintOn(t, frontend, factlint, tt.dir, tt.rule)
+		whole := tt.wantOut == "" || strings.HasSuffix(tt.wantOut, "\n")
+		if code != tt.wantCode || !strings.Contains(stdout, tt.wantOut) || whole && stdout != tt.wantOut || !strings.HasPrefix(stderr, tt.wantErr) || tt.wantErr == "" && stderr != "" {
+			t.Errorf("%s, %v: exit code %d, want %d\nstdout: %s\nwant:   %s\nstderr: %s\nwant:   %s", tt.dir, tt.rule, code, tt.wantCode, stdout, tt.wantOut, stderr, tt.wantErr)
 		}
 	}
 }
 
-// factsOf holds the facts the front-end wrote for a fixture, with -derived
-// or without, so that each is written once.
+// factsOf holds the facts the front-end wrote for a fixture, so that each
+// is written once.
 var factsOf = map[string]string{}
 
-// factlintOn checks one rule against the facts of the fixture dir, written
-// with -derived or without, and returns what factlint wrote.
-func factlintOn(t *testing.T, frontend, factlint, fixture string, derived bool, fields map[string]string) (stdout, stderr string, code int) {
+// factlintOn checks one rule against the facts of the fixture dir and
+// returns what factlint wrote.
+func factlintOn(t *testing.T, frontend, factlint, fixture string, fields map[string]string) (stdout, stderr string, code int) {
 	t.Helper()
-	key := fmt.Sprint(fixture, derived)
-	facts, ok := factsOf[key]
+	facts, ok := factsOf[fixture]
 	if !ok {
-		args := []string{"-dir", testdata + fixture}
-		if derived {
-			args = append(args, "-derived")
-		}
 		var stderr string
 		var code int
-		facts, stderr, code = run(t, frontend, args...)
+		facts, stderr, code = run(t, frontend, "-dir", testdata+fixture)
 		if code != 0 {
 			t.Fatalf("%s: factlint-go: exit code %d, stderr %q", fixture, code, stderr)
 		}
-		factsOf[key] = facts
+		factsOf[fixture] = facts
 	}
 	dir := t.TempDir()
 	// The fixtures hold exceptions for rules of other tests. Each is a

@@ -10,31 +10,24 @@ import (
 	"time"
 )
 
-const rules = `{"format":1,"rules":[{"id":"worker-no-body-capture","kind":"forbid-reach",
+const rules = `{"format":1,"rules":[{"id":"worker-no-body-capture","kind":"forbid-static-reach",
  "entry":"app/worker.NewServer","target":"app/mw.CaptureBody",
  "message":"the worker must not capture request bodies; drop the middleware","evidence":"8ea334a"}]}`
 
 func factsJSON(precision, uses, unresolved, allows string) string {
-	return `{"format":3,"frontend":{"language":"go","precision":"` + precision + `","build":{"goos":"linux","goarch":"amd64","tags":[]}},"derived_uses":true,
+	return `{"format":4,"frontend":{"language":"go","precision":"` + precision + `","build":{"goos":"linux","goarch":"amd64","tags":[]}},
  "packages":["app/api","app/mw","app/worker"],"function_count":4,"functions":[
  {"id":"app/worker.NewServer","pkg":"app/worker","at":"worker/server.go:10:6","uses":[{"target":"app/worker.setup","at":"worker/server.go:12:9","kind":"call","via":"static"}],"unresolved":[]},
  {"id":"app/worker.setup","pkg":"app/worker","at":"worker/server.go:30:6","uses":[` + uses + `],"unresolved":[` + unresolved + `]},
- {"id":"app/mw.CaptureBody","pkg":"app/mw","at":"mw/body.go:5:6","uses":[` + initUse + `],"unresolved":[]},
+ {"id":"app/mw.CaptureBody","pkg":"app/mw","at":"mw/body.go:5:6","uses":[],"unresolved":[]},
  {"id":"app/api.NewServer","pkg":"app/api","at":"api/server.go:9:6","uses":[{"target":"app/mw.CaptureBody","at":"api/server.go:20:8","kind":"ref","via":"static"}],"unresolved":[]}],
- "unrecorded":[` + initUnrecorded + `],"allows":[` + allows + `]}`
+ "unrecorded":[` + sprintf + `],"allows":[` + allows + `]}`
 }
 
-// Facts with derived uses hold at least one: a function uses its package's
-// initializer, which uses those of the packages it imports.
-const (
-	initUse        = `{"target":"fmt.init","at":"","kind":"call","via":"init"}`
-	initUnrecorded = `{"id":"fmt.init","pkg":"fmt"}`
-)
+// sprintf is a function of a dependency, which has no record.
+const sprintf = `{"id":"fmt.Sprintf","pkg":"fmt"}`
 
-const (
-	captureRef = `{"target":"app/mw.CaptureBody","at":"worker/server.go:33:8","kind":"ref","via":"static"}`
-	dynamic    = `{"at":"worker/server.go:40:5","reason":"call through a function value with no known callee"}`
-)
+const captureRef = `{"target":"app/mw.CaptureBody","at":"worker/server.go:33:8","kind":"ref","via":"static"}`
 
 func run(t *testing.T, facts, rules, baseline string, write bool) (int, string, string, string) {
 	t.Helper()
@@ -77,9 +70,6 @@ func TestRun(t *testing.T) {
 		{name: "forbidden reference reached through a callee names the fix and the path",
 			facts: factsJSON("typed", captureRef, "", ""), wantCode: 1,
 			wantOut: []string{"worker/server.go:33:8: worker-no-body-capture: the worker must not capture request bodies; drop the middleware [app/worker.NewServer -> app/worker.setup -> app/mw.CaptureBody]"}},
-		{name: "unresolved call on the path fails closed",
-			facts: factsJSON("typed", "", dynamic, ""), wantCode: 1,
-			wantOut: []string{"worker/server.go:40:5: worker-no-body-capture: cannot tell what is called here"}},
 		{name: "valid exception covering the line suppresses",
 			facts: factsJSON("typed", captureRef, "", allow("2027-01-31")), wantCode: 0},
 		{name: "expired exception is a finding and does not suppress",
@@ -109,7 +99,7 @@ func TestRun(t *testing.T) {
 			facts: factsJSON("typed", "", "", ""), rules: strings.Replace(rules, "app/mw.CaptureBody", "app/mw.Capture", 1),
 			wantCode: 2, wantErr: `target "app/mw.Capture" is not in the facts`},
 		{name: "unknown field in facts is an error",
-			facts:    strings.Replace(factsJSON("typed", "", "", ""), `"format":3`, `"format":3,"extra":true`, 1),
+			facts:    strings.Replace(factsJSON("typed", "", "", ""), `"format":4`, `"format":4,"extra":true`, 1),
 			wantCode: 2, wantErr: "unknown field"},
 		{name: "missing facts file is an error",
 			wantCode: 2, wantErr: "facts:"},
@@ -140,7 +130,7 @@ func TestRun(t *testing.T) {
 }
 
 func TestWriteBaseline(t *testing.T) {
-	both := factsJSON("typed", captureRef, dynamic, "")
+	both := factsJSON("typed", captureRef, "", "")
 
 	code, out, _, written := run(t, both, rules, "", true)
 	if code != 0 || out != "" {
@@ -151,13 +141,17 @@ func TestWriteBaseline(t *testing.T) {
 			t.Errorf("created baseline missing %s:\n%s", want, written)
 		}
 	}
+	// The unresolved calls of the removed kind forbid-reach are no more.
+	if strings.Contains(written, "unresolved") {
+		t.Errorf("created baseline counts unresolved calls:\n%s", written)
+	}
 	if code, out, _, _ := run(t, both, rules, written, false); code != 0 {
 		t.Errorf("checking against the created baseline: exit %d, stdout %q", code, out)
 	}
 
 	empty := `{"format":1,"violations":[],"unresolved":[]}`
 	code, out, _, written = run(t, both, rules, empty, true)
-	if code != 1 || !strings.Contains(out, "worker/server.go:33:8") || !strings.Contains(out, "worker/server.go:40:5") {
+	if code != 1 || !strings.Contains(out, "worker/server.go:33:8") {
 		t.Errorf("growth past an existing baseline: exit %d, stdout %q", code, out)
 	}
 	if strings.Contains(written, "app/worker.setup") {
@@ -178,7 +172,7 @@ func TestWriteBaseline(t *testing.T) {
 // covers. Each case here must leave the violation at worker/server.go:33:8
 // standing.
 func TestExceptionSuppressesNothingElse(t *testing.T) {
-	twoRules := strings.Replace(rules, `]}`, `,{"id":"api-no-body-capture","kind":"forbid-reach",
+	twoRules := strings.Replace(rules, `]}`, `,{"id":"api-no-body-capture","kind":"forbid-static-reach",
  "entry":"app/api.NewServer","target":"app/mw.CaptureBody","message":"drop the middleware","evidence":"8ea334a"}]}`, 1)
 	apiBaseline := `{"format":1,"violations":[{"rule":"api-no-body-capture","in":"app/api.NewServer","target":"app/mw.CaptureBody","count":1}],"unresolved":[]}`
 	allow := func(at, covers, rule string) string {
@@ -321,6 +315,7 @@ func TestRunRefusesFactsWithMissingRecords(t *testing.T) {
 	with := func(uses, unresolved, unrecorded string) string {
 		return strings.Replace(factsJSON("typed", uses, unresolved, ""), `"unrecorded":[`, `"unrecorded":[`+unrecorded+`,`, 1)
 	}
+	const unexplained = "and no use there names a function without a body for it"
 	const apiRecord = ` {"id":"app/api.NewServer","pkg":"app/api","at":"api/server.go:9:6","uses":[{"target":"app/mw.CaptureBody","at":"api/server.go:20:8","kind":"ref","via":"static"}],"unresolved":[]}],`
 	complete := factsJSON("typed", "", "", "")
 	if !strings.Contains(complete, ",\n"+apiRecord) {
@@ -358,22 +353,28 @@ func TestRunRefusesFactsWithMissingRecords(t *testing.T) {
 			wantCode: 2, wantErr: `facts: app/worker.setup uses "app/api.gone" of the analyzed package "app/api", which has no record`},
 		{name: "a function without a body is unresolved where it is used",
 			facts:    with(use("app/api.asm", "worker/server.go:34:2"), noBody("app/api.asm", "worker/server.go:34:2"), asm),
-			wantCode: 1},
+			wantCode: 0},
 		{name: "an unresolved entry elsewhere does not stand for a record",
 			facts:    with(use("app/api.asm", "worker/server.go:34:2"), noBody("app/api.asm", "worker/server.go:35:2"), asm),
-			wantCode: 2, wantErr: "which has no record"},
+			wantCode: 2, wantErr: unexplained},
 		{name: "an unresolved entry at no position does not stand for a record used at one",
 			facts:    with(use("app/api.asm", "worker/server.go:34:2"), noBody("app/api.asm", ""), asm),
-			wantCode: 2, wantErr: "which has no record"},
+			wantCode: 2, wantErr: unexplained},
 		{name: "a function without a body is unresolved at no position where it is used at none",
 			facts:    with(useAs("app/api.asm", "", "ref", "interface"), noBody("app/api.asm", ""), asm),
-			wantCode: 1},
+			wantCode: 0},
 		{name: "an unresolved entry for another function does not stand for a record",
 			facts:    with(use("app/api.asm", "worker/server.go:34:2"), noBody("app/api.other", "worker/server.go:34:2"), asm),
-			wantCode: 2, wantErr: "which has no record"},
+			wantCode: 2, wantErr: unexplained},
 		{name: "an unresolved entry that names no function does not stand for a record",
-			facts:    with(use("app/api.asm", "worker/server.go:34:2"), strings.Replace(dynamic, "40:5", "34:2", 1), asm),
-			wantCode: 2, wantErr: "which has no record"},
+			facts:    with(use("app/api.asm", "worker/server.go:34:2"), `{"at":"worker/server.go:34:2","reason":"call through a function value with no known callee"}`, asm),
+			wantCode: 2, wantErr: unexplained},
+		{name: "more unresolved entries at one place than uses of the function there",
+			facts:    with(useAs("app/api.asm", "", "ref", "static"), noBody("app/api.asm", "")+","+noBody("app/api.asm", ""), asm),
+			wantCode: 2, wantErr: `facts: app/worker.setup is unresolved at "" (app/api.asm has no Go body), ` + unexplained},
+		{name: "a function without a body is unresolved once for each use at one place",
+			facts:    with(useAs("app/api.asm", "", "ref", "static")+","+useAs("app/api.asm", "", "ref", "static"), noBody("app/api.asm", "")+","+noBody("app/api.asm", ""), asm),
+			wantCode: 0},
 		{name: "a function of a dependency has no record",
 			facts:    with(use("fmt.Sprint", "worker/server.go:34:2"), "", sprint),
 			wantCode: 0},
@@ -398,7 +399,7 @@ func TestRunRefusesFactsWithMissingRecords(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			code, out, errOut, _ := run(t, tt.facts, rules, "", false)
+			code, out, errOut, _ := run(t, tt.facts, ruleOf("forbid-use", inWorker), "", false)
 			if code != tt.wantCode || !strings.Contains(errOut, tt.wantErr) || tt.wantErr == "" && errOut != "" {
 				t.Errorf("exit code = %d, want %d with %q on stderr\nstdout: %s\nstderr: %s", code, tt.wantCode, tt.wantErr, out, errOut)
 			}
@@ -419,15 +420,15 @@ func useVia(target, at, kind, via string) string {
 }
 
 // factsOf returns typed facts that hold the given records and the package
-// initializer of app/mw, which uses that of fmt, list the method of an
-// interface and that initializer as the functions without a record that
-// are used, and say that a dependency declares os.Getenv.
+// initializer of app/mw, list the method of an interface and a function of a
+// dependency as functions without a record, and say that a dependency
+// declares os.Getenv.
 func factsOf(records ...string) string {
-	records = append(records, record("app/mw.init", "app/mw", 0, initUse))
-	return `{"format":3,"frontend":{"language":"go","precision":"typed","build":{}},"derived_uses":true,
+	records = append(records, record("app/mw.init", "app/mw", 0))
+	return `{"format":4,"frontend":{"language":"go","precision":"typed","build":{}},
  "packages":["app/api","app/mw","app/worker","app/worker/jobs"],"function_count":` + strconv.Itoa(len(records)) + `,"functions":[
  ` + strings.Join(records, ",\n ") + `],
- "unrecorded":[{"id":"(app/mw.Capturer).Capture","pkg":""},` + initUnrecorded + `],"declared":["os.Getenv"],"allows":[]}`
+ "unrecorded":[{"id":"(app/mw.Capturer).Capture","pkg":""},` + sprintf + `],"declared":["os.Getenv"],"allows":[]}`
 }
 
 // inside returns rec as the record of a function written between the braces
@@ -451,9 +452,6 @@ const (
 	inWorker  = `"package":"app/worker","target":"app/mw.CaptureBody"`
 	fromEntry = `"entry":"app/worker.NewServer","target":"app/mw.CaptureBody"`
 )
-
-// The compiler-made kinds of use: none of them is written in the source.
-var madeVias = []string{"impl", "convert", "funcvalue", "init", "instance"}
 
 // forbid-use looks at the functions of its scope and nowhere else, and only
 // at what their source writes.
@@ -523,7 +521,7 @@ func TestForbidUse(t *testing.T) {
 		{name: "a target the compiler makes for no declared function is an error", facts: with(ref), rule: `"package":"app/worker","target":"(app/worker.T).M$bound"`,
 			wantCode: 2, wantErr: `target "(app/worker.T).M$bound" is a function the compiler makes, which no source names, so the rule could never fail; name the declared function it stands for`},
 		{name: "an instance without a record is a target the compiler makes all the same",
-			facts:    strings.Replace(with(useVia("slices.Sort[[]int, int]", "worker/server.go:33:8", "call", "static")), `"unrecorded":[`, `"unrecorded":[{"id":"slices.Sort[[]int, int]","pkg":"slices","stands_for":"slices.Sort"},`, 1),
+			facts:    strings.Replace(strings.Replace(with(useVia("slices.Sort[[]int, int]", "worker/server.go:33:8", "call", "static")), `"unrecorded":[`, `"unrecorded":[{"id":"slices.Sort[[]int, int]","pkg":"slices","stands_for":"slices.Sort"},`, 1), `"declared":[`, `"declared":["slices.Sort",`, 1),
 			rule:     `"package":"app/worker","target":"slices.Sort[[]int, int]"`,
 			wantCode: 2, wantErr: `rule "no-capture": target "slices.Sort[[]int, int]" is a function the compiler makes, which no source names, so the rule could never fail; name "slices.Sort", which it stands for`},
 		{name: "a function without a record that stands for no other is a target",
@@ -551,13 +549,11 @@ func TestForbidUse(t *testing.T) {
 		{name: "syntactic facts cannot tell what a name stands for", facts: strings.Replace(with(ref), `"typed"`, `"syntactic"`, 1), rule: inWorker,
 			wantCode: 2, wantErr: "forbid-use needs typed facts"},
 	}
-	for _, via := range madeVias {
-		tests = append(tests, struct {
-			name, facts, rule string
-			wantCode          int
-			wantOut, wantErr  string
-		}{name: "a use via " + via + " is not written", facts: with(useVia(capture, "worker/server.go:33:8", "call", via)), rule: inWorker, wantCode: 0})
-	}
+	tests = append(tests, struct {
+		name, facts, rule string
+		wantCode          int
+		wantOut, wantErr  string
+	}{name: "a use of an instance is not written", facts: with(useVia(capture, "worker/server.go:33:8", "call", "instance")), rule: inWorker, wantCode: 0})
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			code, out, errOut, _ := run(t, tt.facts, ruleOf("forbid-use", tt.rule), "", false)
@@ -569,8 +565,7 @@ func TestForbidUse(t *testing.T) {
 }
 
 // forbid-static-reach follows what the source writes and the instances of
-// generic functions, stops at every other kind of use, and says how many
-// calls it stopped at.
+// generic functions, and says how many calls it stopped at.
 func TestForbidStaticReach(t *testing.T) {
 	// through returns facts in which the entry uses a function in the given
 	// way, and that function calls the target.
@@ -596,8 +591,8 @@ func TestForbidStaticReach(t *testing.T) {
 	// unfollowed returns facts in which the entry, a generic function when
 	// it has instances, makes calls of every kind the search does not follow.
 	unfollowed := func(uses ...string) string {
-		entry := record("app/worker.NewServer", "app/worker", 2, append(uses, useVia("app/mw.asm", "worker/server.go:34:2", "call", "static"), useVia(capture, "worker/server.go:12:9", "call", "impl"))...)
-		entry = strings.Replace(entry, `"unresolved":[]`, `"reflective_calls":4,"unresolved":[`+noBody+`,`+dynamic+`]`, 1)
+		entry := record("app/worker.NewServer", "app/worker", 2, append(uses, useVia("app/mw.asm", "worker/server.go:34:2", "call", "static"))...)
+		entry = strings.Replace(entry, `"unresolved":[]`, `"reflective_calls":4,"unresolved":[`+noBody+`]`, 1)
 		return strings.Replace(factsOf(entry, record("app/worker.NewServer[int]", "", 1), record(capture, "app/mw", 0)),
 			`"unrecorded":[`, `"unrecorded":[{"id":"app/mw.asm","pkg":"app/mw"},`, 1)
 	}
@@ -613,10 +608,10 @@ func TestForbidStaticReach(t *testing.T) {
 		{name: "what is not followed is counted by kind", facts: unfollowed(), wantCode: 0, wantErr: note("1", "2 1 4")},
 		{name: "what a generic function does not follow is counted in its instances",
 			facts: unfollowed(useVia("app/worker.NewServer[int]", "", "call", "instance")), wantCode: 0, wantErr: note("2", "1 0 0")},
-		{name: "an unresolved call on the way is no finding", facts: through("call", "static", dynamic), wantCode: 1, wantOut: found, wantErr: note("3", "5 0 0")},
-		{name: "a use of the target that is not written is none",
-			facts:    factsOf(record("app/worker.NewServer", "app/worker", 1, useVia(capture, "worker/server.go:12:9", "call", "impl")), record(capture, "app/mw", 7)),
-			wantCode: 0, wantErr: note("1", "1 0 0")},
+		{name: "a use of a function without a body on the way is no finding",
+			facts: strings.Replace(strings.Replace(through("call", "static", strings.Replace(noBody, "34:2", "33:9", 1)), `"uses":[{"target":"app/mw.CaptureBody","at":"worker/server.go:33:8"`, `"uses":[{"target":"app/mw.asm","at":"worker/server.go:33:9","kind":"call","via":"static"},{"target":"app/mw.CaptureBody","at":"worker/server.go:33:8"`, 1),
+				`"unrecorded":[`, `"unrecorded":[{"id":"app/mw.asm","pkg":"app/mw"},`, 1),
+			wantCode: 1, wantOut: found, wantErr: note("3", "5 1 0")},
 		{name: "a call through an interface is a use of the method of the interface",
 			facts: factsOf(record("app/worker.NewServer", "app/worker", 1, useVia("(app/mw.Capturer).Capture", "worker/server.go:12:9", "call", "interface"))),
 			rule:  `"entry":"app/worker.NewServer","target":"(app/mw.Capturer).Capture"`, wantCode: 1,
@@ -630,16 +625,6 @@ func TestForbidStaticReach(t *testing.T) {
 		{name: "syntactic facts cannot prove a reachability rule", facts: strings.Replace(through("call", "static", ""), `"typed"`, `"syntactic"`, 1),
 			wantCode: 2, wantErr: "forbid-static-reach needs typed facts"},
 	}
-	for _, via := range madeVias {
-		if via == "instance" {
-			continue
-		}
-		tests = append(tests, struct {
-			name, facts, rule string
-			wantCode          int
-			wantOut, wantErr  string
-		}{name: "a use via " + via + " is not followed", facts: through("call", via, ""), wantCode: 0, wantErr: note("1", "2 0 0")})
-	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			rule := tt.rule
@@ -650,48 +635,12 @@ func TestForbidStaticReach(t *testing.T) {
 			if code != tt.wantCode || out != tt.wantOut || !strings.Contains(errOut, tt.wantErr) || tt.wantCode != 2 && errOut != tt.wantErr {
 				t.Errorf("exit code = %d, want %d\nstdout: %s\nwant:   %s\nstderr: %s\nwant:   %s", code, tt.wantCode, out, tt.wantOut, errOut, tt.wantErr)
 			}
-			if tt.wantCode == 2 {
-				return
-			}
-			// forbid-reach follows every use, reports the unresolved calls
-			// on the way, and makes no claim to explain.
-			code, out, errOut, _ = run(t, tt.facts, ruleOf("forbid-reach", rule), "", false)
-			if code != 1 || !strings.Contains(out, ": no-capture: drop the middleware [app/worker.NewServer -> ") || errOut != "" {
-				t.Errorf("forbid-reach on the same facts: exit code = %d, want 1 with the violation and no note\nstdout: %s\nstderr: %s", code, out, errOut)
-			}
-			if wantUnresolved := strings.Contains(tt.facts, `"reason"`); wantUnresolved != strings.Contains(out, "cannot tell what is called here") {
-				t.Errorf("forbid-reach on the same facts: reports an unresolved call: %v, want %v\nstdout: %s", !wantUnresolved, wantUnresolved, out)
-			}
 		})
 	}
 }
 
-// forbid-reach follows what the compiler makes, so it can be told to look
-// for a function the compiler makes.
-func TestForbidReachTakesATargetTheCompilerMakes(t *testing.T) {
-	facts := factsOf(
-		record("app/worker.NewServer", "app/worker", 0, useVia("(app/worker.T).M$bound", "worker/server.go:12:9", "ref", "static")),
-		record("(app/worker.T).M$bound", "", 0),
-	)
-	code, out, errOut, _ := run(t, facts, ruleOf("forbid-reach", `"entry":"app/worker.NewServer","target":"(app/worker.T).M$bound"`), "", false)
-	if want := "worker/server.go:12:9: no-capture: drop the middleware [app/worker.NewServer -> (app/worker.T).M$bound]\n"; code != 1 || out != want || errOut != "" {
-		t.Errorf("exit code = %d, want 1\nstdout: %s\nwant:   %s\nstderr: %s", code, out, want, errOut)
-	}
-}
-
-// An instance without a record is such a target too.
-func TestForbidReachTakesAnInstanceWithoutARecord(t *testing.T) {
-	facts := strings.Replace(factsOf(
-		record("app/worker.NewServer", "app/worker", 0, useVia("slices.Sort[[]int, int]", "worker/server.go:12:9", "call", "static")),
-	), `"unrecorded":[`, `"unrecorded":[{"id":"slices.Sort[[]int, int]","pkg":"slices","stands_for":"slices.Sort"},`, 1)
-	code, out, errOut, _ := run(t, facts, ruleOf("forbid-reach", `"entry":"app/worker.NewServer","target":"slices.Sort[[]int, int]"`), "", false)
-	if want := "worker/server.go:12:9: no-capture: drop the middleware [app/worker.NewServer -> slices.Sort[[]int, int]]\n"; code != 1 || out != want || errOut != "" {
-		t.Errorf("exit code = %d, want 1\nstdout: %s\nwant:   %s\nstderr: %s", code, out, want, errOut)
-	}
-}
-
-// The new kinds take exceptions and the baseline as forbid-reach does.
-func TestNewKindsTakeExceptionsAndTheBaseline(t *testing.T) {
+// Both kinds take exceptions and the baseline.
+func TestKindsTakeExceptionsAndTheBaseline(t *testing.T) {
 	facts := func(allows string) string {
 		return strings.Replace(factsOf(
 			record("app/worker.NewServer", "app/worker", 0, useVia("app/worker.setup", "worker/server.go:12:9", "call", "static")),
@@ -714,7 +663,7 @@ func TestNewKindsTakeExceptionsAndTheBaseline(t *testing.T) {
 			t.Errorf("%s with an exception on another line: exit code = %d, want 1 with the violation and the unused exception\nstdout: %s", kind, code, out)
 		}
 		code, out, _, written := run(t, facts(""), rule, "", true)
-		if code != 0 || out != "" || !strings.Contains(written, `"in": "app/worker.setup"`) || !strings.Contains(written, `"unresolved": []`) {
+		if code != 0 || out != "" || !strings.Contains(written, `"in": "app/worker.setup"`) || strings.Contains(written, "unresolved") {
 			t.Errorf("%s, creating a baseline: exit code = %d, stdout %q, baseline:\n%s", kind, code, out, written)
 		}
 		if code, out, _, _ := run(t, facts(""), rule, base, false); code != 0 || out != "" {
@@ -744,10 +693,7 @@ func TestRunRefusesMalformedRules(t *testing.T) {
 		{"forbid-use with an entry", "forbid-use", pkg + "," + entry + "," + target, useFields},
 		{"forbid-use with an entry for a scope", "forbid-use", entry + "," + target, useFields},
 		{"forbid-use without a target", "forbid-use", pkg, useFields},
-		{"forbid-reach with a package", "forbid-reach", entry + "," + pkg + "," + target, "forbid-reach" + reachFields},
-		{"forbid-reach with a function", "forbid-reach", entry + "," + function + "," + target, "forbid-reach" + reachFields},
-		{"forbid-reach without an entry", "forbid-reach", target, "forbid-reach" + reachFields},
-		{"forbid-reach without a target", "forbid-reach", entry, "forbid-reach" + reachFields},
+		{"forbid-reach, which was removed", "forbid-reach", entry + "," + target, `rule "no-capture": unknown kind "forbid-reach": it was removed`},
 		{"forbid-static-reach with a package", "forbid-static-reach", entry + "," + pkg + "," + target, "forbid-static-reach" + reachFields},
 		{"forbid-static-reach with a function", "forbid-static-reach", entry + "," + function + "," + target, "forbid-static-reach" + reachFields},
 		{"forbid-static-reach without an entry", "forbid-static-reach", target, "forbid-static-reach" + reachFields},
@@ -771,7 +717,7 @@ func TestRunRefusesMalformedRules(t *testing.T) {
 		}
 	}
 	for _, tt := range []struct{ name, kind, fields string }{
-		{"forbid-use", "forbid-use", pkg + "," + target}, {"forbid-reach", "forbid-reach", entry + "," + target}, {"forbid-static-reach", "forbid-static-reach", entry + "," + target},
+		{"forbid-use", "forbid-use", pkg + "," + target}, {"forbid-static-reach", "forbid-static-reach", entry + "," + target},
 	} {
 		if code, _, errOut, _ := run(t, facts, ruleOf(tt.kind, tt.fields), "", false); code != 1 {
 			t.Errorf("%s, well formed: exit code = %d, want 1\nstderr: %s", tt.name, code, errOut)
@@ -781,21 +727,25 @@ func TestRunRefusesMalformedRules(t *testing.T) {
 
 // Facts of another format, or with a kind of use this factlint does not
 // know, would be read wrongly: what an older front-end called a use through
-// an interface is three kinds of use now.
+// an interface is three kinds of use now, and facts of format 3 may hold
+// the uses that only the removed kind forbid-reach followed.
 func TestRunRefusesFactsItCannotRead(t *testing.T) {
 	facts := factsOf(
 		record("app/worker.NewServer", "app/worker", 0, useVia(capture, "worker/server.go:12:9", "call", "static")),
 		record(capture, "app/mw", 0),
 	)
 	for _, tt := range []struct{ name, facts, rules, wantErr string }{
-		{"facts of format 2", strings.Replace(facts, `"format":3`, `"format":2`, 1), ruleOf("forbid-use", inWorker), "unsupported format: facts 2 (want 3), rules 1 (want 1)"},
-		{"rules of format 2", facts, strings.Replace(ruleOf("forbid-use", inWorker), `"format":1`, `"format":2`, 1), "unsupported format: facts 3 (want 3), rules 2 (want 1)"},
+		{"facts of format 2", strings.Replace(facts, `"format":4`, `"format":2`, 1), ruleOf("forbid-use", inWorker), "unsupported format: facts 2 (want 4), rules 1 (want 1)"},
+		{"facts of format 3", strings.Replace(facts, `"format":4`, `"format":3,"derived_uses":false`, 1), ruleOf("forbid-use", inWorker),
+			"unsupported format: facts 3 (want 4); write the facts again with the front-end of this factlint"},
+		{"facts that say whether they hold derived uses", strings.Replace(facts, `"format":4`, `"format":4,"derived_uses":false`, 1), ruleOf("forbid-use", inWorker), `unknown field "derived_uses"`},
+		{"rules of format 2", facts, strings.Replace(ruleOf("forbid-use", inWorker), `"format":1`, `"format":2`, 1), "unsupported format: facts 4 (want 4), rules 2 (want 1)"},
 		{"an unknown kind of use", strings.Replace(facts, `"via":"static"`, `"via":"direct"`, 1), ruleOf("forbid-use", inWorker),
 			`facts: app/worker.NewServer uses "app/mw.CaptureBody" via "direct", which is no kind of use factlint knows`},
-		{"a use that does not say its kind", strings.Replace(facts, `"via":"static"`, `"via":""`, 1), ruleOf("forbid-reach", fromEntry), `via "", which is no kind of use factlint knows`},
+		{"a use that does not say its kind", strings.Replace(facts, `"via":"static"`, `"via":""`, 1), ruleOf("forbid-static-reach", fromEntry), `via "", which is no kind of use factlint knows`},
 		{"a use that is neither a call nor a reference", strings.Replace(facts, `"kind":"call"`, `"kind":"invoke"`, 1), ruleOf("forbid-use", inWorker),
 			`facts: app/worker.NewServer uses "app/mw.CaptureBody" as a "invoke", which is neither a call nor a ref`},
-		{"a use that does not say whether it is a call", strings.Replace(facts, `"kind":"call"`, `"kind":""`, 1), ruleOf("forbid-reach", fromEntry), `as a "", which is neither a call nor a ref`},
+		{"a use that does not say whether it is a call", strings.Replace(facts, `"kind":"call"`, `"kind":""`, 1), ruleOf("forbid-static-reach", fromEntry), `as a "", which is neither a call nor a ref`},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			code, out, errOut, _ := run(t, tt.facts, tt.rules, "", false)
@@ -804,8 +754,27 @@ func TestRunRefusesFactsItCannotRead(t *testing.T) {
 			}
 		})
 	}
+	// The uses that only the removed kind forbid-reach followed are no kind
+	// of use any more.
+	for _, via := range []string{"impl", "convert", "funcvalue", "init"} {
+		want := `facts: app/worker.NewServer uses "app/mw.CaptureBody" via "` + via + `", which is no kind of use factlint knows`
+		if code, out, errOut, _ := run(t, strings.Replace(facts, `"via":"static"`, `"via":"`+via+`"`, 1), ruleOf("forbid-use", inWorker), "", false); code != 2 || out != "" || !strings.Contains(errOut, want) {
+			t.Errorf("a use via %s: exit code = %d, want 2 with %q on stderr\nstdout: %s\nstderr: %s", via, code, want, out, errOut)
+		}
+	}
 	if code, _, errOut, _ := run(t, facts, ruleOf("forbid-use", inWorker), `{"format":2,"violations":[],"unresolved":[]}`, false); code != 2 || !strings.Contains(errOut, "baseline: unsupported format 2") {
 		t.Errorf("baseline of format 2: exit code = %d, want 2\nstderr: %s", code, errOut)
+	}
+	// A baseline written before forbid-reach was removed has an empty list
+	// of unresolved calls, which is no matter; one that counts some was
+	// written for a rule of that kind.
+	base := `{"format":1,"violations":[{"rule":"no-capture","in":"app/worker.NewServer","target":"app/mw.CaptureBody","count":1}],"unresolved":[]}`
+	if code, out, errOut, _ := run(t, facts, ruleOf("forbid-use", inWorker), base, false); code != 0 || out != "" || errOut != "" {
+		t.Errorf("baseline with no unresolved calls: exit code = %d, want 0\nstdout: %s\nstderr: %s", code, out, errOut)
+	}
+	old := strings.Replace(base, `"unresolved":[]`, `"unresolved":[{"rule":"no-capture","in":"app/worker.NewServer","count":1}]`, 1)
+	if code, _, errOut, _ := run(t, facts, ruleOf("forbid-use", inWorker), old, false); code != 2 || errOut != `factlint: baseline: it counts unresolved calls, which only the rule kind forbid-reach found, and that kind was removed; delete the entries of "unresolved"`+"\n" {
+		t.Errorf("baseline with unresolved calls: exit code = %d, want 2\nstderr: %s", code, errOut)
 	}
 }
 
@@ -825,7 +794,7 @@ func TestRunSaysWhichNameARuleMayMean(t *testing.T) {
 	for _, tt := range []struct{ name, kind, rule, wantErr string }{
 		{"a target named through an alias", "forbid-use", `"package":"app/worker","target":"(app/mw.Raw).Marshal"`,
 			`rule "no-capture": target "(app/mw.Raw).Marshal"` + alias + `"(app/mw/text.Value).Marshal"`},
-		{"of every kind of rule", "forbid-reach", `"entry":"app/worker.NewServer","target":"(app/worker.A).M"`,
+		{"of every kind of rule", "forbid-static-reach", `"entry":"app/worker.NewServer","target":"(app/worker.A).M"`,
 			`rule "no-capture": target "(app/worker.A).M"` + alias + `"(app/worker.T).M"`},
 		{"an entry named through an alias", "forbid-static-reach", `"entry":"(app/worker.A).M","target":"app/mw.CaptureBody"`,
 			`rule "no-capture": entry "(app/worker.A).M"` + alias + `"(app/worker.T).M"`},
@@ -837,7 +806,7 @@ func TestRunSaysWhichNameARuleMayMean(t *testing.T) {
 			`rule "no-capture": target "app/mw.CaptureBod" is not in the facts as a function that the source names or that is declared; if it was renamed or removed, update the rule; the names most like it in the facts: "app/mw.CaptureBody", "app/mw.CaptureBodies", "app/mw.CaptureBodyAgain"`},
 		{"an interface written another way", "forbid-use", `"package":"app/worker","target":"(interface{B(); A()}).A"`,
 			`rule "no-capture": target "(interface{B(); A()}).A" is not in the facts as a function that the source names or that is declared; if it was renamed or removed, update the rule; the names most like it in the facts: "(interface{A(); B()}).A", "(interface{A(); B()}).B", "(interface{A()}).A"`},
-		{"an entry that is like a record", "forbid-reach", `"entry":"app/worker.NewServe","target":"app/mw.CaptureBody"`,
+		{"an entry that is like a record", "forbid-static-reach", `"entry":"app/worker.NewServe","target":"app/mw.CaptureBody"`,
 			`rule "no-capture": entry "app/worker.NewServe" is not in the facts; if it was renamed or removed, update the rule; the names most like it in the facts: "app/worker.NewServer"`},
 		{"a function that is like a record", "forbid-use", `"function":"(app/worker.T).N","target":"app/mw.CaptureBody"`,
 			`rule "no-capture": function "(app/worker.T).N" matches no function in the facts; if it was renamed or removed, update the rule; the names most like it in the facts: "(app/worker.T).M"`},
@@ -897,8 +866,6 @@ func TestRunRefusesATargetOnlyInstancesName(t *testing.T) {
 		{"by forbid-static-reach", generic(""), "forbid-static-reach", `"entry":"app/worker.NewServer","target":"` + closed + `"`, 2, "", refused},
 		{"the name the generic body writes", generic(""), "forbid-use", `"package":"app/worker","target":"` + open + `"`, 1,
 			at + ": no-capture: drop the middleware [app/worker.Open -> " + open + "]\n", ""},
-		{"forbid-reach follows the instance", generic(""), "forbid-reach", `"entry":"app/worker.NewServer","target":"` + closed + `"`, 1,
-			at + ": no-capture: drop the middleware [app/worker.NewServer -> app/worker.Open[int] -> " + closed + "]\n", ""},
 		{"a name the source writes", generic("", record("app/worker.Direct", "app/worker", 1, useVia(closed, "worker/direct.go:5:2", "call", "interface"))),
 			"forbid-use", `"package":"app/worker","target":"` + closed + `"`, 1,
 			"worker/direct.go:5:2: no-capture: drop the middleware [app/worker.Direct -> " + closed + "]\n", ""},
@@ -915,145 +882,90 @@ func TestRunRefusesATargetOnlyInstancesName(t *testing.T) {
 	}
 }
 
-// Facts say whether they hold the uses the front-end derives. forbid-reach
-// follows them and refuses facts without them; the other kinds never read
-// them, and find the same in facts with them and without.
-func TestRunTellsFactsWithoutDerivedUses(t *testing.T) {
-	facts := factsOf(
+// A target that only the bodies the compiler makes name, such as a method of
+// a dependency, not exported, that a wrapper calls, is no target: no source
+// of the analyzed packages can name it, so a rule on it could never fail.
+// Nor is the initializer of a dependency, which no use names at all. A name
+// the core refuses is offered neither as one like another, nor as the
+// function that a function the compiler makes stands for.
+func TestRunRefusesATargetOnlyBodiesTheCompilerMakesName(t *testing.T) {
+	const hidden, wrapper = "(*os.File).checkValid", "(app/worker.F).checkValid [wrapper for func (*os.File).checkValid()]"
+	facts := strings.Replace(factsOf(
 		record("app/worker.NewServer", "app/worker", 1, useVia("app/worker.setup", "worker/server.go:12:9", "call", "static")),
 		record("app/worker.setup", "app/worker", 0, useVia(capture, "worker/server.go:33:8", "ref", "static")),
-		record(capture, "app/mw", 0),
-	)
-	without := strings.Replace(strings.Replace(facts, `"derived_uses":true`, `"derived_uses":false`, 1), initUse, "", 1)
-	for _, tt := range []struct{ kind, fields string }{{"forbid-use", inWorker}, {"forbid-static-reach", fromEntry}} {
-		code, out, errOut, _ := run(t, facts, ruleOf(tt.kind, tt.fields), "", false)
-		gotCode, gotOut, gotErr, _ := run(t, without, ruleOf(tt.kind, tt.fields), "", false)
-		if code != 1 || gotCode != code || gotOut != out || gotErr != errOut {
-			t.Errorf("%s: with derived uses exit code %d, stdout %q, stderr %q; without them %d, %q, %q", tt.kind, code, out, errOut, gotCode, gotOut, gotErr)
-		}
-	}
-	const want = `factlint: rule "no-capture": forbid-reach follows the uses the front-end derives, and these facts hold none; write them with factlint-go -derived` + "\n"
-	if code, out, errOut, _ := run(t, without, ruleOf("forbid-reach", fromEntry), "", false); code != 2 || out != "" || errOut != want {
-		t.Errorf("forbid-reach without derived uses: exit code = %d, want 2\nstdout: %s\nstderr: %s\nwant:   %s", code, out, errOut, want)
-	}
-	// The rule is refused before anything is looked up for it.
-	if code, _, errOut, _ := run(t, without, ruleOf("forbid-reach", `"entry":"app/worker.New","target":"app/mw.Capture"`), "", false); code != 2 || errOut != want {
-		t.Errorf("forbid-reach without derived uses, naming nothing: exit code = %d, want 2\nstderr: %s", code, errOut)
-	}
-	for _, tt := range []struct{ name, facts, wantErr string }{
-		{"facts that do not say", strings.Replace(facts, `"derived_uses":true,`, "", 1), "facts: derived_uses is missing"},
-		{"facts without derived uses that hold one", strings.Replace(without, `"via":"static"`, `"via":"impl"`, 1),
-			`facts: app/worker.NewServer uses "app/worker.setup" via "impl", but the facts say they hold no derived uses`},
-	} {
-		if code, out, errOut, _ := run(t, tt.facts, ruleOf("forbid-use", inWorker), "", false); code != 2 || out != "" || !strings.Contains(errOut, tt.wantErr) {
-			t.Errorf("%s: exit code = %d, want 2 with %q\nstdout: %s\nstderr: %s", tt.name, code, tt.wantErr, out, errOut)
-		}
-	}
-}
-
-// The note of forbid-static-reach counts a call of a function without a Go
-// body where the search stops at a use it would follow, not where only a
-// derived use names the function: the note is the same with derived uses
-// and without.
-func TestForbidStaticReachCountsOnlyTheUsesOfAFunctionWithoutABodyItFollows(t *testing.T) {
-	noBody := func(at string) string {
-		return `{"at":"` + at + `","reason":"app/mw.asm has no Go body","target":"app/mw.asm"}`
-	}
-	entry := record("app/worker.NewServer", "app/worker", 1, useVia("app/mw.asm", "worker/server.go:34:2", "call", "static"), useVia("app/mw.asm", "worker/server.go:40:5", "call", "impl"))
-	entry = strings.Replace(entry, `"unresolved":[]`, `"unresolved":[`+noBody("worker/server.go:34:2")+`,`+noBody("worker/server.go:40:5")+`]`, 1)
-	facts := strings.Replace(factsOf(entry, record(capture, "app/mw", 0)), `"unrecorded":[`, `"unrecorded":[{"id":"app/mw.asm","pkg":"app/mw"},`, 1)
-	const want = "factlint: note: no-capture: searched 1 function(s) from app/worker.NewServer and did not follow 1 call(s) through an interface or a function value, 1 use(s) of a function without a Go body, and 0 reflective call(s); what those run is not checked\n"
-	if code, out, errOut, _ := run(t, facts, ruleOf("forbid-static-reach", fromEntry), "", false); code != 0 || out != "" || errOut != want {
-		t.Errorf("exit code = %d, want 0\nstdout: %s\nstderr: %s\nwant:   %s", code, out, errOut, want)
-	}
-}
-
-// Facts that say they hold the derived uses hold some, and facts that say
-// they hold none hold neither a derived use nor an unresolved call that only
-// a derived use explains: either would pass for facts in which nothing leads
-// any further, or would be read for what they do not hold.
-func TestRunRefusesFactsThatHoldOtherDerivedUsesThanTheySay(t *testing.T) {
-	noBody := func(at string) string {
-		return `{"at":"` + at + `","reason":"app/mw.asm has no Go body","target":"app/mw.asm"}`
-	}
-	// without returns facts without derived uses in which NewServer has the
-	// given uses and unresolved calls.
-	without := func(uses, unresolved string) string {
-		entry := record("app/worker.NewServer", "app/worker", 1, useVia("app/worker.setup", "worker/server.go:12:9", "call", "static"))
-		if uses != "" {
-			entry = strings.Replace(entry, `"uses":[`, `"uses":[`+uses+`,`, 1)
-		}
-		entry = strings.Replace(entry, `"unresolved":[]`, `"unresolved":[`+unresolved+`]`, 1)
-		facts := factsOf(entry, record("app/worker.setup", "app/worker", 0), record(capture, "app/mw", 0))
-		facts = strings.Replace(strings.Replace(facts, `"derived_uses":true`, `"derived_uses":false`, 1), initUse, "", 1)
-		return strings.Replace(facts, `"unrecorded":[`, `"unrecorded":[{"id":"app/mw.asm","pkg":"app/mw"},`, 1)
-	}
-	const asm = "worker/server.go:34:2"
-	tests := []struct{ name, facts, wantErr string }{
-		{"facts with derived uses that hold none",
-			strings.Replace(factsOf(record("app/worker.NewServer", "app/worker", 0), record(capture, "app/mw", 0)), initUse, "", 1),
-			"facts: derived_uses is true, but no record holds a derived use"},
-		{"facts without derived uses with an unresolved call that names no function",
-			without("", strings.Replace(dynamic, "40:5", "34:2", 1)),
-			`facts: app/worker.NewServer is unresolved at "worker/server.go:34:2" (call through a function value with no known callee), which only facts with derived uses hold`},
-		{"facts without derived uses with an unresolved call no use explains",
-			without("", noBody(asm)),
-			`facts: app/worker.NewServer is unresolved at "worker/server.go:34:2" (app/mw.asm has no Go body), which only facts with derived uses hold`},
-		{"facts without derived uses with more unresolved calls at one place than uses",
-			without(useVia("app/mw.asm", "", "ref", "static"), noBody("")+","+noBody("")),
-			`facts: app/worker.NewServer is unresolved at "" (app/mw.asm has no Go body), which only facts with derived uses hold`},
-	}
-	for _, via := range []string{"impl", "convert", "funcvalue", "init"} {
-		tests = append(tests, struct{ name, facts, wantErr string }{"facts without derived uses that hold one via " + via,
-			without(useVia(capture, "worker/server.go:13:2", "call", via), ""),
-			`facts: app/worker.NewServer uses "app/mw.CaptureBody" via "` + via + `", but the facts say they hold no derived uses`})
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if code, out, errOut, _ := run(t, tt.facts, ruleOf("forbid-use", inWorker), "", false); code != 2 || out != "" || errOut != "factlint: "+tt.wantErr+"\n" {
-				t.Errorf("exit code = %d, want 2\nstdout: %s\nstderr: %s\nwant:   factlint: %s", code, out, errOut, tt.wantErr)
-			}
-		})
-	}
-	// A use the facts hold without derived uses is unresolved as it is with
-	// them, once for each use at its place.
-	for _, facts := range []string{
-		without(useVia("app/mw.asm", asm, "call", "static"), noBody(asm)),
-		without(useVia("app/mw.asm", "", "ref", "static")+","+useVia("app/mw.asm", "", "ref", "static"), noBody("")+","+noBody("")),
-	} {
-		if code, out, errOut, _ := run(t, facts, ruleOf("forbid-use", inWorker), "", false); code != 0 || out != "" || errOut != "" {
-			t.Errorf("exit code = %d, want 0\nstdout: %s\nstderr: %s\nfacts: %s", code, out, errOut, facts)
-		}
-	}
-}
-
-// A target that only a use the front-end derives names, such as the
-// initializer of a dependency or a method of a dependency that is not
-// exported, is in facts with derived uses and not in those without. The
-// kinds that keep to what the source writes refuse it either way: no source
-// names it, so such a rule could never fail. forbid-reach takes it.
-func TestRunRefusesATargetOnlyDerivedUsesName(t *testing.T) {
-	const hidden = "(*os.File).checkValid"
-	with := strings.Replace(factsOf(
-		record("app/worker.NewServer", "app/worker", 1, useVia("app/worker.setup", "worker/server.go:12:9", "call", "static"), useVia(hidden, "worker/server.go:12:9", "call", "impl")),
-		record("app/worker.setup", "app/worker", 0, useVia(capture, "worker/server.go:33:8", "ref", "static")),
+		madeFor(hidden, record(wrapper, "", 0, useVia(hidden, "", "call", "static"))),
 		record(capture, "app/mw", 0),
 	), `"unrecorded":[`, `"unrecorded":[{"id":"`+hidden+`","pkg":"os"},`, 1)
-	without := strings.Replace(strings.Replace(strings.Replace(with, `"derived_uses":true`, `"derived_uses":false`, 1), initUse, "", 1), `,`+useVia(hidden, "worker/server.go:12:9", "call", "impl"), "", 1)
-	for _, target := range []string{"fmt.init", hidden} {
-		for _, tt := range []struct{ kind, fields string }{
-			{"forbid-use", `"package":"app/worker","target":"` + target + `"`},
-			{"forbid-static-reach", `"entry":"app/worker.NewServer","target":"` + target + `"`},
-		} {
-			for name, facts := range map[string]string{"with derived uses": with, "without": without} {
-				want := `factlint: rule "no-capture": target "` + target + `" is not in the facts as a function that the source names or that is declared`
-				if code, out, errOut, _ := run(t, facts, ruleOf(tt.kind, tt.fields), "", false); code != 2 || out != "" || !strings.HasPrefix(errOut, want) {
-					t.Errorf("%s on %s, %s: exit code = %d, want 2\nstdout: %s\nstderr: %s\nwant:   %s", tt.kind, target, name, code, out, errOut, want)
-				}
+	const notInFacts = ` is not in the facts as a function that the source names or that is declared; if it was renamed or removed, update the rule`
+	for _, tt := range []struct{ name, target, wantErr string }{
+		{"a method only a wrapper calls", hidden, `target "` + hidden + `"` + notInFacts + "\n"},
+		{"the initializer of a dependency", "fmt.init", `target "fmt.init"` + notInFacts + "\n"},
+		{"the wrapper", wrapper, `target "` + wrapper + `" is a function the compiler makes, which no source names, so the rule could never fail; it stands for "` + hidden + `", which no source can name either` + "\n"},
+		{"a name like the method", "(*os.File).checkValue", `target "(*os.File).checkValue"` + notInFacts + "\n"},
+	} {
+		for _, rule := range []string{ruleOf("forbid-use", `"package":"app/worker","target":"`+tt.target+`"`), ruleOf("forbid-static-reach", `"entry":"app/worker.NewServer","target":"`+tt.target+`"`)} {
+			if code, out, errOut, _ := run(t, facts, rule, "", false); code != 2 || out != "" || errOut != `factlint: rule "no-capture": `+tt.wantErr {
+				t.Errorf("%s: exit code = %d, want 2\nstdout: %s\nstderr: %s\nwant:   factlint: rule \"no-capture\": %s", tt.name, code, out, errOut, tt.wantErr)
 			}
 		}
-		if code, out, errOut, _ := run(t, with, ruleOf("forbid-reach", `"entry":"app/worker.NewServer","target":"`+target+`"`), "", false); code == 2 {
-			t.Errorf("forbid-reach on %s: exit code 2\nstdout: %s\nstderr: %s", target, out, errOut)
+	}
+	// The same method named by the source of a function is a target.
+	written := strings.Replace(facts, useVia(capture, "worker/server.go:33:8", "ref", "static"), useVia(hidden, "worker/server.go:33:8", "call", "static"), 1)
+	if code, out, errOut, _ := run(t, written, ruleOf("forbid-use", `"package":"app/worker","target":"`+hidden+`"`), "", false); code != 1 || !strings.Contains(out, "[app/worker.setup -> "+hidden+"]") {
+		t.Errorf("a method the source names: exit code = %d, want 1\nstdout: %s\nstderr: %s", code, out, errOut)
+	}
+}
+
+// No source can call or reference a package initializer, an init function,
+// or a function without a name, so none of them is a target: a rule on it
+// could never fail. Each is a scope and an entry like any other function,
+// that holds what its source writes, and a function literal inside one is
+// a target. Nor is such a name offered as one like another.
+func TestRunRefusesATargetNoSourceCanUse(t *testing.T) {
+	facts := factsOf(
+		record("app/worker.init", "app/worker", 0, useVia(capture, "worker/server.go:3:9", "ref", "static")),
+		record("app/worker.init#1", "app/worker", 0, useVia(capture, "worker/server.go:6:2", "call", "static"), useVia("app/worker.init#1$1", "worker/server.go:7:2", "ref", "static")),
+		inside("app/worker.init#1", record("app/worker.init#1$1", "app/worker", 0)),
+		record("app/worker._", "app/worker", 0, useVia(capture, "worker/server.go:9:2", "call", "static")),
+		record("(app/worker.T).init", "app/worker", 0),
+		record("(app/worker.T)._", "app/worker", 0),
+		record(capture, "app/mw", 0),
+	)
+	never := " which no source can call or reference, so the rule could never fail; "
+	for _, tt := range []struct{ target, wantErr string }{
+		{"app/worker.init", `is the initializer of package "app/worker",` + never + "to forbid what the initializers of its variables use, name the package or this function as the scope of a forbid-use rule"},
+		{"app/mw.init", `is the initializer of package "app/mw",` + never},
+		{"app/worker.init#1", "is an init function," + never + "to forbid what it uses, name it as the scope of a forbid-use rule"},
+		{"(app/worker.T)._", "is a method without a name," + never + "to forbid what it uses, name it as the scope of a forbid-use rule"},
+		{"app/worker._", "is a function without a name," + never + "to forbid what such functions use, name it as the scope of a forbid-use rule"},
+	} {
+		for _, rule := range []string{ruleOf("forbid-use", `"package":"app/worker","target":"`+tt.target+`"`), ruleOf("forbid-static-reach", `"entry":"app/worker.init#1","target":"`+tt.target+`"`)} {
+			want := `factlint: rule "no-capture": target "` + tt.target + `" ` + tt.wantErr
+			if code, out, errOut, _ := run(t, facts, rule, "", false); code != 2 || out != "" || !strings.HasPrefix(errOut, want) {
+				t.Errorf("%s: exit code = %d, want 2\nstdout: %s\nstderr: %s\nwant:   %s", tt.target, code, out, errOut, want)
+			}
 		}
+	}
+	for _, tt := range []struct{ name, rule, wantOut string }{
+		{"a package initializer is a scope", ruleOf("forbid-use", `"function":"app/worker.init","target":"app/mw.CaptureBody"`),
+			"worker/server.go:3:9: no-capture: drop the middleware [app/worker.init -> app/mw.CaptureBody]\n"},
+		{"an init function is a scope", ruleOf("forbid-use", `"function":"app/worker.init#1","target":"app/mw.CaptureBody"`),
+			"worker/server.go:6:2: no-capture: drop the middleware [app/worker.init#1 -> app/mw.CaptureBody]\n"},
+		{"a function without a name is an entry", ruleOf("forbid-static-reach", `"entry":"app/worker._","target":"app/mw.CaptureBody"`),
+			"worker/server.go:9:2: no-capture: drop the middleware [app/worker._ -> app/mw.CaptureBody]\n"},
+		{"a function literal in an init function is a target", ruleOf("forbid-use", `"package":"app/worker","target":"app/worker.init#1$1"`),
+			"worker/server.go:7:2: no-capture: drop the middleware [app/worker.init#1 -> app/worker.init#1$1]\n"},
+	} {
+		if code, out, errOut, _ := run(t, facts, tt.rule, "", false); code != 1 || out != tt.wantOut {
+			t.Errorf("%s: exit code = %d, want 1\nstdout: %s\nwant:   %s\nstderr: %s", tt.name, code, out, tt.wantOut, errOut)
+		}
+	}
+	// A method named init is a method like any other.
+	if code, out, errOut, _ := run(t, facts, ruleOf("forbid-use", `"package":"app/worker","target":"(app/worker.T).init"`), "", false); code != 0 || out != "" || errOut != "" {
+		t.Errorf("a method named init: exit code = %d, want 0\nstdout: %s\nstderr: %s", code, out, errOut)
+	}
+	const want = `factlint: rule "no-capture": target "app/worker.ini" is not in the facts as a function that the source names or that is declared; if it was renamed or removed, update the rule; the names most like it in the facts: "(app/worker.T).init", "app/worker.init#1$1"` + "\n"
+	if code, _, errOut, _ := run(t, facts, ruleOf("forbid-use", `"package":"app/worker","target":"app/worker.ini"`), "", false); code != 2 || errOut != want {
+		t.Errorf("a name like an initializer: exit code = %d, want 2\nstderr: %s\nwant:   %s", code, errOut, want)
 	}
 }

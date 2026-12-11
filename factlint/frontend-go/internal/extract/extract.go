@@ -3,33 +3,13 @@
 //
 // Every use says which kind it is. Two kinds are what the source writes and
 // the type checker knows for certain: a use of a function the source names,
-// and a use of the method of an interface.
+// and a use of the method of an interface. The third links a generic
+// function to its instances, which say what its type parameters stand for.
+// A call through an interface or a function value is counted, not linked
+// to what it may run.
 //
-// Of the other kinds, Run writes the instances of a generic function always,
-// and the derived uses below only when asked for them (see
-// Facts.DerivedUses). They over-approximate on purpose. An interface call is
-// also linked to the method of every type that implements the interface, of
-// those methods that have come up: the methods the loaded packages declare
-// on types that are not generic, and the methods of an instance of a
-// generic type that some recorded body uses, converts or hands over. A
-// call through a function value is linked to every function of the same
-// signature whose value is taken somewhere in those packages, since a value
-// that is never taken cannot be the callee. With the derived uses, a call
-// that cannot be linked to anything is reported as unresolved instead of
-// being dropped.
-//
-// A value converted to an interface carries its methods with it, and those
-// of every type reflection finds inside it; all are linked from the function
-// that converts it, since from then on any code may call them. Every
-// function is linked to its package initializer, which runs first. A
-// generic function is linked to its instances, which say what its type
-// parameters stand for, with the derived uses or without.
-//
-// Known limit: dependencies are loaded without bodies. Code that a
-// dependency calls back (a function value, or a method of a value or of a
-// type argument handed to it) is reachable only from the function that
-// hands it over, and a function of the analyzed packages that only a
-// dependency calls is not reachable at all.
+// Known limit: dependencies are loaded without bodies, so what a dependency
+// calls is not in the facts.
 package extract
 
 import (
@@ -50,19 +30,10 @@ import (
 	"golang.org/x/tools/go/ssa/ssautil"
 )
 
-// Facts is the factlint facts document, format 3.
+// Facts is the factlint facts document, format 4.
 type Facts struct {
 	Format   int      `json:"format"`
 	Frontend Frontend `json:"frontend"`
-	// DerivedUses says whether the facts hold the uses the front-end
-	// derives, those that only forbid-reach follows: the methods an
-	// interface call may run (impl), the methods a value carries into an
-	// interface (convert), the functions a call through a function value
-	// may run (funcvalue), and the package initializers (init); with them,
-	// the calls the front-end cannot link (the unresolved calls without a
-	// target) and the uses of functions without a body that only those uses
-	// name. Without them, everything else is the same.
-	DerivedUses bool `json:"derived_uses"`
 	// Packages are the analyzed packages: every function of theirs that has
 	// a body has a record. FunctionCount is the number of records, so that
 	// a reader can tell when one was lost on the way.
@@ -165,11 +136,8 @@ type Function struct {
 // Use is a call of Target or a reference to it as a value. Via says which
 // kind of use it is, whatever Target is. The source writes two kinds: a
 // use of a function it names (static), and one of the method of an
-// interface (interface). The others are made here: a method that an
-// interface call may run (impl), a method that a value carries into an
-// interface (convert), a function that a call through a function value may
-// run (funcvalue), the package initializer (init), and an instance of the
-// generic function that has the use (instance).
+// interface (interface). The third is made here: an instance of the generic
+// function that has the use (instance).
 type Use struct {
 	Target string `json:"target"`
 	At     string `json:"at"`
@@ -177,9 +145,8 @@ type Use struct {
 	Via    string `json:"via"`
 }
 
-// Unresolved is a call whose callee the extractor could not determine.
-// Target is set when the reason is that the function a use at At names has
-// no body.
+// Unresolved is a use at At of Target, a function of an analyzed package
+// that has no Go body.
 type Unresolved struct {
 	At     string `json:"at"`
 	Reason string `json:"reason"`
@@ -203,8 +170,7 @@ type Allow struct {
 const allowPrefix = "//factlint:allow"
 
 // Run extracts facts for the programs matching patterns under dir, built
-// with the given build tags, with the derived uses or without them (see
-// Facts.DerivedUses): those packages plus every package of the main
+// with the given build tags: those packages plus every package of the main
 // module they import, directly or not. Code that no selected program links,
 // such as mocks used only by tests, cannot run in those programs and is left
 // out. Run fails when any package has a load or type error, because facts
@@ -217,21 +183,21 @@ const allowPrefix = "//factlint:allow"
 // the syntax and the type checker, the rest from the compiler's
 // instructions; declarations lists what a rule may name; exceptions reads
 // the //factlint:allow comments.
-func Run(dir string, tags, patterns []string, derived bool) (*Facts, error) {
+func Run(dir string, tags, patterns []string) (*Facts, error) {
 	p, err := load(dir, tags, patterns)
 	if err != nil {
 		return nil, err
 	}
-	found := search(p, derived)
+	found := search(p)
 	names, err := nameFunctions(p, found)
 	if err != nil {
 		return nil, err
 	}
-	recs, err := record(p, found, names, derived)
+	recs, err := record(p, found, names)
 	if err != nil {
 		return nil, err
 	}
-	facts := &Facts{Format: 3, Frontend: Frontend{Language: "go", Precision: "typed", Build: p.build}, DerivedUses: derived, Packages: []string{}, Functions: []Function{}, Unrecorded: []Unrecorded{}, Declared: []string{}, Embedded: []Embedded{}, Aliases: []Alias{}, Allows: []Allow{}}
+	facts := &Facts{Format: 4, Frontend: Frontend{Language: "go", Precision: "typed", Build: p.build}, Packages: []string{}, Functions: []Function{}, Unrecorded: []Unrecorded{}, Declared: []string{}, Embedded: []Embedded{}, Aliases: []Alias{}, Allows: []Allow{}}
 	for _, pkg := range p.analyzed {
 		facts.Packages = append(facts.Packages, pkg.PkgPath)
 	}
@@ -451,8 +417,8 @@ func open(t types.Type) bool {
 	return false
 }
 
-// home returns the package whose initializer runs before fn can: the one that
-// declares fn, or the function fn is an instance of. A function literal has
+// home returns the package fn belongs to: the one that declares fn, or the
+// one that declares the function fn is an instance of. A function literal has
 // the package of the function around it. Compiler-made wrappers have none;
 // they only call a function that does.
 func home(fn *ssa.Function) *ssa.Package {

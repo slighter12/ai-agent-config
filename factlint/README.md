@@ -23,11 +23,6 @@ is and records it in the facts. Files that build constraints exclude from
 that configuration are not analyzed; run the front-end and `factlint` once
 per configuration that ships.
 
-The front-end writes the uses the source writes. With `-derived` it also
-writes the uses it derives, which only `forbid-reach` follows; see
-"Derived uses" below. `forbid-use` and `forbid-static-reach` need no flag
-and find the same either way.
-
 Exit codes: `0` clean, `1` findings, `2` an input is missing, malformed,
 incomplete, or names something the facts do not contain. Findings go to
 standard output, one per line; errors and notes go to standard error.
@@ -41,7 +36,7 @@ standard output, one per line; errors and notes go to standard error.
 | `factlint.baseline.json` | `factlint -write-baseline` | yes |
 | `//factlint:allow` comments | a person | yes |
 
-### Facts (format 3)
+### Facts (format 4)
 
 One record per function body. `uses` lists every function the body calls
 (`kind: call`) or takes the value of (`kind: ref`). `via` says which kind of
@@ -51,43 +46,14 @@ use it is, whatever the target:
 |---|---|---|
 | `static` | a call of, or a reference to, a function the source names | the source |
 | `interface` | a call of, or a reference to, the method of an interface | the source |
-| `impl` | a method that the interface call at that position may run | the front-end |
-| `convert` | a method that a value carries into an interface | the front-end |
-| `funcvalue` | a function that the call through a function value may run | the front-end |
-| `init` | a package initializer | the front-end |
 | `instance` | an instance of the generic function that has the use | the front-end |
 
-The first two are what the type checker knows for certain. The others are
-the front-end's account of what may run, and say more than ever happens.
-
-**Derived uses.** `impl`, `convert`, `funcvalue` and `init` are the
-derived uses, and the facts hold them only when the front-end runs with
-`-derived`. The top-level field `derived_uses` says whether they do. With
-them come the `unresolved` entries that only they need: those without a
-`target` (a reflective call, a call through a function value with no known
-callee) and those of a function without a body that only a derived use
-names at that place. A derived use adds no entry at a place where a use
-of the same function that is written without `-derived` has one, so those
-entries are the same in both. Without `-derived`, everything else is written as it is with it:
-every record, its `dynamic_calls` and `reflective_calls`, its `static`,
-`interface` and `instance` uses (`forbid-static-reach` follows the
-instances of a generic function), the `unresolved` entries of the
-functions without a body those uses name, and `packages`,
-`function_count`, `declared`, `embedded`, `aliases` and `allows`;
-`unrecorded` lists the functions the remaining uses name. A target that
-only a derived use names (such as the initializer of a dependency) is then
-not in the facts, and a rule on it is an error rather than a pass;
-`forbid-use` and `forbid-static-reach` refuse such a target with derived
-uses too (see "Fail-closed behavior"). The one difference left is in the
-error: with derived uses, a rule that names an instance of a dependency's
-generic function that only a derived use names is told which generic
-function to name; without them the facts do not hold the instance, and the
-error offers the names most like it. The front-end still builds every function and closes over the
-method sets of the converted types, since the records and the instances of
-each generic function depend on them; it skips resolving interface calls
-to their implementations, grouping the functions whose value is taken by
-signature, and listing, for each conversion and each instance handed to a
-dependency, the methods it carries.
+The first two are what the type checker knows for certain. The third is
+the front-end's: it links a generic function to the bodies the compiler
+builds of it. The facts hold no use that the front-end guesses, such as the
+methods an interface call may run; see "Reach through interface calls
+and function values" below. Facts of format 3 and earlier are an error (exit
+2) that says to write them again with this front-end.
 
 The written uses of a body that a package's source writes are read from the
 source, with the type checker's answer to what each name stands for. They
@@ -115,8 +81,9 @@ range` loop over an iterator function, which is a function of its own.
 stands for: the generic function of an instance, the method that a wrapper
 calls. `dynamic_calls` counts the calls in the body through an
 interface or a function value, when there are any, and `reflective_calls`
-those that reflection makes. `unresolved` lists calls
-the front-end could not link to any callee. `frontend.precision` is `typed`
+those that reflection makes. `unresolved` lists the uses of the functions of
+the analyzed packages that have no Go body (assembly, `//go:linkname`), one
+entry for each use, with the function as its `target`. `frontend.precision` is `typed`
 or `syntactic`; `frontend.build` describes the build configuration in the
 front-end's own terms (for Go: `goos`, `goarch`, `cgo`, `tags`).
 
@@ -129,8 +96,7 @@ the package of its generic function, and the method of an interface, which
 is no function body, has an empty `pkg`. An instance of a generic function
 or method of a dependency, such as `slices.Sort[[]int, int]` or
 `(*sync/atomic.Pointer[int]).Load`, has no record either; its entry names
-the generic function as `stands_for`. An `unresolved` entry that stands
-for a use of a function without a body names that function as its `target`.
+the generic function as `stands_for`.
 `declared` lists every function that exists to be named, used or not: the
 functions and methods the analyzed packages declare, the ones every other
 loaded package (each package they import, directly or not) exports, the
@@ -311,25 +277,13 @@ those of the body with the most, not the sum: the bodies are the same code
 built again. Bodies that share an id and differ in `pkg`, `parent` or
 `stands_for` are an error of the front-end.
 
-The Go front-end adds uses that no call expression spells out (all but
-the method of a method value and the instances are derived uses, written
-with `-derived` only):
+The Go front-end adds uses that no call expression spells out:
 
-- every function uses its package's `init` (`via: init`), which runs first
-  and itself calls the initializers of the imported packages and the `init`
-  functions its package declares (`via: init` too);
 - a use of a function the compiler makes to stand for a method is also a
   use of that method, of the same kind and at the same place: the method
   value `x.M` and the method expression `T.M` reference `(T).M$bound` and
   `(T).M$thunk`, and `(T).M` as well (`via: static`), or the method of the
   interface when `x` is one (`via: interface`);
-- a conversion to an interface references every method of the converted
-  value (`kind: ref`, `via: convert`), since any code holding the
-  interface may call them, and every method of the types reflection reaches
-  from it: through pointers, slices, arrays, channels, maps, struct fields,
-  and the parameters and results of methods and function types. That is how
-  `fmt`, `encoding/json`, and `text/template` come to call a method of a
-  field's value. Methods that stay inside a dependency are left out;
 - a use of an instance of a generic function is also a use of the generic
   function, so a rule names `pkg.F` or `(*pkg.T[E]).M`, not `pkg.F[int]`;
   and the generic function uses each of its instances (`via: instance`).
@@ -347,14 +301,11 @@ with `-derived` only):
   of `(pkg.I[E]).M`. In a generic body, an interface over a type parameter
   of that body (`pkg.I[Y]`) is no instance, and a use of its method is one
   of `(pkg.I[E]).M` only; each instance of the body says which instance of
-  the interface it uses;
-- a use of an instance of a dependency's generic function, or of a method of
-  a dependency's generic type, references the methods of every type
-  argument as a conversion to an interface would (`kind: ref`,
-  `via: convert`, at the position of the use), since the body, which is
-  not analyzed, may convert a value of that type or call its methods through
-  the type parameter's constraint. A conversion of a dependency's generic
-  type to an interface does the same for its type arguments.
+  the interface it uses. The instances of the analyzed packages' generic
+  functions that a dependency's generic code builds, such as the `String`
+  method of `T[int]` when a `T[int]` is handed to `fmt`, are found by
+  following the types the code hands over, as reflection would, so that
+  `forbid-static-reach` searches their bodies too.
 
 ### Rules
 
@@ -388,8 +339,11 @@ here. A finding is `file:line:column: rule: message [path]`, at the
 offending use. A rule with a field its kind does not take, or without one it
 needs, is an error.
 
-The first two kinds use only what the source writes (`via: static` and
-`via: interface`), which the type checker knows for certain. Prefer them.
+Both kinds use only what the source writes (`via: static` and
+`via: interface`), which the type checker knows for certain, and
+`forbid-static-reach` the instances of generic functions. A rule accepted
+by the core must be one that some source text could violate: a target that
+no source can name is an error (see "Fail-closed behavior").
 
 **`forbid-use`**: the code of a scope must not directly use `target`. The
 scope is `package`, an import path (`a/b`) or, with `/...`, that package and
@@ -462,14 +416,14 @@ function is not what it calls.
 - A `function` scope holds everything written between the function's
   braces: its function literals, the literals inside those, and the bodies
   of its loops over iterator functions.
-- Uses the front-end makes (`impl`, `convert`, `funcvalue`, `init`,
-  `instance`) never count.
+- Uses the front-end makes (`instance`) never count.
 
 **`forbid-static-reach`**: `entry` must not reach `target` through static
 calls, written references, and the instances of generic functions. The
 search stops at a call through an interface or a function value, and does
 not use package initializers or the methods a value carries into an
-interface. An unresolved call on the way is not a finding. The rule
+interface. A use of a function without a Go body on the way is not a
+finding. The rule
 therefore does not claim that `target` cannot run; for each such rule a note
 on standard error says how much the search left out, and changes no exit
 code:
@@ -483,8 +437,8 @@ on the way, and also the function literals, the bodies of loops over
 iterator functions, and the functions the compiler makes (an instance, the
 function that stands for a method value) that the search goes through. The
 counts are those of the functions searched; a use of a function without a
-Go body counts where the search would follow it, once for each such use,
-so the note is the same with derived uses and without. A generic function that has
+Go body counts where the search would follow it, once for each such use. A
+generic function that has
 instances is not counted: each instance searched makes its calls over
 again, a call through the constraint of a type parameter as a call of the
 method the type argument has, and is counted instead, so a call in a
@@ -498,23 +452,13 @@ registered. Cover such a route where it is written: put a `forbid-use` rule
 on the package or function whose source registers the callback or hands
 over the implementation.
 
-**`forbid-reach`** (secondary): `entry` must not reach `target` through any
-use, the front-end's guesses included. It needs facts written with
-`-derived`; on facts without derived uses a `forbid-reach` rule is an error
-(exit 2) that names the flag, and is not evaluated. That includes the written uses, so
-it reports a method where its value is taken (`x.M`, `T.M`) and a function
-in code that cannot run. It cannot miss a route that the facts
-hold, and it reports every unresolved call on the way as a finding. The
-price is noise: an interface call leads to every implementation and a call
-through a function value to every function of that signature, so that
-nearly everything becomes reachable. In Caddy (commit 23ef0d1, the program
-`./cmd/caddy`), whose main module declares 2,101 functions and methods that
-have a body, the entry `cmdFmt` reaches 2,084 of them this way; 26 run, and
-`forbid-static-reach` reaches 100, the 26 among them. Function literals and
-compiler-made functions are not counted; with the module's 160 package
-initializers and `init` functions, the numbers are 2,241 of 2,261. Most paths that
-`forbid-reach` reports are such artifacts. Use it where a rule must fail
-closed and its baseline is worth keeping.
+**Reach through interface calls and function values** is deliberately not
+offered: a search that follows an interface call to every implementation
+and a function value to every function of its signature reaches nearly
+everything, so its findings are mostly paths that never run. In Caddy
+(commit 23ef0d1, `./cmd/caddy`), such a search from `cmdFmt` reached 2,084
+of the main module's 2,101 functions and methods with a body, of which 26
+run, while `forbid-static-reach` reaches 100, the 26 among them.
 
 ### Baseline
 
@@ -522,7 +466,10 @@ Existing findings recorded as counts per rule and function. A count above the
 baseline fails; a count below it fails too, until `-write-baseline` locks in
 the improvement. `-write-baseline` creates a missing baseline and shrinks an
 existing one; it never grows one. Growth needs a hand edit, which shows up in
-review.
+review. A baseline may still hold the key `unresolved` that earlier
+versions wrote, but only empty: the unresolved calls it counted were
+findings of `forbid-reach` alone, and a baseline that still counts some is
+an error that says to delete them.
 
 ### Exceptions
 
@@ -555,13 +502,19 @@ is a finding.
   indirectly, is not loaded, and a target in it is an error. So is a
   function or method of a dependency whose name is not exported, unless a
   use names it.
-- A `forbid-use` or `forbid-static-reach` rule takes a `target` that is
-  declared, that a `static` or `interface` use names, or that has a record
-  with a `pkg`; any other is an error with derived uses and without, since
-  the source never names it: such as the initializer of a dependency, or a
-  method of a dependency that is not exported and that only an `impl` or
-  `convert` use names. `forbid-reach` takes such a target. Entries and
-  scopes name records, which are the same with derived uses and without.
+- A rule takes a `target` that is declared or that a `static` or
+  `interface` use in a body that a package's source writes (a record with a
+  `pkg`) names; a use that only a body the compiler makes holds, such as a
+  wrapper, does not count. It also takes a `target` that has a record with
+  a `pkg`, except the initializer of a package (`pkg.init`), an `init`
+  function (`pkg.init#1`) and a function without a name (`pkg._`): no
+  source can call or reference those, so a rule on them could never fail,
+  and the error says to name them as a scope instead. They remain valid as
+  the `function` of a `forbid-use` rule and as the `entry` of a
+  `forbid-static-reach` rule. Any other target is an error, such as the
+  initializer of a dependency, or a method of a dependency whose name is not
+  exported and that only a body the compiler makes uses. A name hint never
+  offers a target that would be refused.
 - A rule whose `target` is a method named through an interface that only
   has it from an interface it embeds is an error that names the method as
   declared.
@@ -570,19 +523,18 @@ is a finding.
   of a dependency's generic function. So is one whose `target` only the
   instances of a generic body use, where the generic body writes another
   name, and no source writes it.
-- A rule of an unknown kind, with an unknown field, without a field its kind
+- A rule of the removed kind `forbid-reach` is an error that says so. A
+  rule of an unknown kind, with an unknown field, without a field its kind
   needs, or with a field of another kind is an error. So is a rules file
   that holds no rule: it would pass like one whose rules all hold.
-- For `forbid-reach`, an unresolved call reachable from the rule's entry is
-  a finding, because the rule cannot be proven past it.
 - Every rule kind refuses facts whose precision is not `typed`.
-- Facts with `derived_uses: true` that hold a record and no derived use
-  are an error. So are facts with `derived_uses: false` that hold a derived
-  use, an `unresolved` entry without a `target`, or more `unresolved`
-  entries for a function at one position than uses of it there.
+- Facts with an `unresolved` entry without a `target`, or with more
+  `unresolved` entries for a function at one position than uses of it
+  there, are an error.
 - Facts in which a function is written inside one that has no record are
   an error.
-- Facts of another format, or with a `via` that is not listed above, are an
+- Facts of another format, or with a `via` that is not listed above (such
+  as the `impl`, `convert`, `funcvalue` and `init` of format 3), are an
   error: a kind of use that is not known would pass for one the source does
   not write. So are facts with a use whose `kind` is neither `call` nor
   `ref`. No rule tells the two apart: a call and a reference are both
@@ -618,7 +570,7 @@ is a finding.
 - What `factlint` takes from the front-end without a check of its own:
   `pkg`, `parent` and `stands_for` of a record, the `pkg` and `stands_for`
   of an `unrecorded` function, the lists `declared`, `embedded` and
-  `aliases`, and `derived_uses` beyond the checks above. It
+  `aliases`. It
   checks only that every `parent` has a record. They decide which records
   are in the scope of a `forbid-use` rule, which targets exist, and which
   are functions the compiler makes; a front-end bug in them is not detected
@@ -635,8 +587,7 @@ is a finding.
   interface, a function value, a package initializer, reflection, or a
   dependency that calls back; see Rules for how to cover a registration.
   For `forbid-static-reach` that includes a call of a function without a Go
-  body and a reflective call, which its note counts and only `forbid-reach`
-  reports.
+  body and a reflective call, which its note counts and no kind reports.
 - `forbid-use` and `forbid-static-reach` do not see through `//go:linkname`:
   a use of a function declared as another name for `target` is a use of
   that declaration, which has no body, not of `target`.
@@ -646,64 +597,29 @@ is a finding.
   generic body is reported for the generic function and for each instance
   reached, and a method value of the target is reported where it is
   written and in the compiler-made function that stands for it.
-- For `forbid-reach`, reaching any function of a package reaches everything
-  its initializers reference, because every function uses its package's
-  `init`. In a program that registers its components from `init`, a "this
-  entry must not reach X" rule therefore reports paths that never run.
-- Facts with derived uses are large for very large programs, mostly
-  because a conversion of a large struct to an interface references every
-  method reflection can reach in it, and `factlint` loads all facts
-  whatever the rule. Measured with derived uses, the Kubernetes apiserver
-  gives about 3.6 GB of facts, 19.1 of its 19.9 million uses derived
-  (`convert` 14.08 million, `impl` 5.03 million); the front-end takes about
-  80 seconds and 9.5 GB of memory, and `factlint` about 30 seconds and 13
-  GB for one rule of any kind. A `forbid-reach` rule rooted at `main` must
-  baseline 666 unresolved calls (measured before ids wrote type parameters
-  and struct fields in full). With `-derived` and without it (Go 1.27.4,
-  warm build cache, one rule; Caddy 23ef0d1 `./cmd/caddy`, Prometheus
-  a215d6e `./cmd/prometheus`):
+- `factlint` loads all facts whatever the rule. Measured with Go 1.27.4, a
+  warm build cache and one `forbid-static-reach` rule (Caddy 23ef0d1
+  `./cmd/caddy`, Prometheus a215d6e `./cmd/prometheus`):
 
-  | | Caddy | Caddy `-derived` | Prometheus | Prometheus `-derived` |
-  |---|---|---|---|---|
-  | facts | 9.3 MB | 41.7 MB | 28.4 MB | 68.2 MB |
-  | records | 9,999 | 9,999 | 22,171 | 22,171 |
-  | uses | 21,819 | 195,283 | 49,046 | 281,753 |
-  | front-end | 2.2 s, 0.52 GB | 2.9 s, 0.62 GB | 5.3 s, 1.55 GB | 5.8 s, 1.61 GB |
-  | `factlint`, `forbid-static-reach` | 0.10 s, 0.06 GB | 0.32 s, 0.16 GB | 0.34 s, 0.15 GB | 0.74 s, 0.35 GB |
+  | | Caddy | Prometheus |
+  |---|---|---|
+  | facts | 9.3 MB | 28.4 MB |
+  | records | 9,999 | 22,171 |
+  | uses | 21,819 | 49,046 |
+  | front-end | 2.2 s, 0.52 GB | 5.3 s, 1.45 GB |
+  | `factlint` | 0.11 s, 0.05 GB | 0.32 s, 0.14 GB |
 
-  The front-end saves little: it still builds every function. The
-  Kubernetes apiserver has not been measured without `-derived`.
   The `aliases` list is small: 638 entries and 0.1 MB of Caddy's facts,
   1,124 entries for Prometheus.
-- Code that a dependency calls back is reachable only from the function that
-  hands it over: a function value where its value is taken, a method where
-  its receiver, or a value that holds it, is converted to an interface. A
-  value already inside an interface when it is handed over was converted
-  somewhere else, and is reachable from there. The methods of a type handed
-  to a generic dependency as a type argument are reachable from the function
-  that uses the instance, whether or not the dependency ever calls them.
 - One run covers one build configuration; code in files that its build
   constraints exclude is not analyzed.
 - A reach rule constrains one entry function, not every program root.
 - Exceptions have no maximum `until`, and `by` is free text; review is the
   guard.
-- Interface calls link (`via: impl`) to the method of every type that
-  implements the interface, whichever body makes the call: every such
-  method that the analyzed packages declare on a type that is not generic,
-  whether or not a value of that type is ever made, and the methods of the
-  other types (an instance of a generic type, a type that has the method
-  from an embedded field, a type of a dependency) that a recorded body
-  calls, converts to an interface, or hands to a dependency. The method of
-  a generic type is linked only for the instances of the type that come up
-  that way. A call through the constraint of a type parameter in a generic
-  body links the same way, to every implementation of the constraint; the
-  instances of that body add the method each one calls. A call links each
-  method once, however many instances of a generic type have it.
 - A use of one instance of a generic function reaches every instance of it,
   through the generic function they share.
-- Calls through function values link to every function of that signature
-  whose value is taken somewhere, which can report paths that never run.
-- Reflection is reported as unresolved only at `reflect.Value.Call`.
+- Reflection is counted (`reflective_calls`) only at `reflect.Value.Call`
+  and `reflect.Value.CallSlice`.
 - A function taken as a value and then called, as in
   `f := pkg.Target; f()`, is referenced where `pkg.Target` is written; the
   call `f()` is no use of its own.

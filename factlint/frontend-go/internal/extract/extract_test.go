@@ -11,7 +11,7 @@ import (
 )
 
 func TestRunExtractsUses(t *testing.T) {
-	facts, err := Run("testdata/app", nil, []string{"./cmd/..."}, true)
+	facts, err := Run("testdata/app", nil, []string{"./cmd/..."})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -30,15 +30,12 @@ func TestRunExtractsUses(t *testing.T) {
 		{"app/worker.NewServer", Use{"(*app/worker.Server).setup", "worker/worker.go:18:9", "call", "static"}},
 		// A function passed as a value is a reference, not a call.
 		{"(*app/worker.Server).setup", Use{"app/mw.CaptureBody", "worker/worker.go:27:11", "ref", "static"}},
-		// An interface call links to the interface method and to the implementation.
+		// An interface call uses the method of the interface.
 		{"(*app/worker.Server).setup", Use{"(app/worker.Saver).Save", "worker/worker.go:28:18", "call", "interface"}},
-		{"(*app/worker.Server).setup", Use{"(*app/store.Mem).Save", "worker/worker.go:28:18", "call", "impl"}},
 		{"(*app/store.Mem).Save", Use{"app/store.audit", "store/store.go:5:50", "call", "static"}},
 		// A goroutine body is reached through its closure.
 		{"(*app/worker.Server).setup", Use{"(*app/worker.Server).setup$1", "worker/worker.go:29:2", "call", "static"}},
 		{"(*app/worker.Server).setup$1", Use{"app/worker.background", "worker/worker.go:29:24", "call", "static"}},
-		// A call through a function value links to functions with that signature.
-		{"app/worker.run", Use{"(*app/worker.Server).tick$bound", "worker/worker.go:36:31", "call", "funcvalue"}},
 		// The method value is taken at two sites; both wrappers share one record.
 		{"app/worker.NewServer", Use{"(*app/worker.Server).tick$bound", "worker/worker.go:19:8", "ref", "static"}},
 		{"(*app/worker.Server).setup", Use{"(*app/worker.Server).tick$bound", "worker/worker.go:31:8", "ref", "static"}},
@@ -59,17 +56,12 @@ func TestRunExtractsUses(t *testing.T) {
 	if got, want := byID["(*app/worker.Server).tick$bound"].Uses, []Use{{"(*app/worker.Server).tick", "", "call", "static"}}; !reflect.DeepEqual(got, want) {
 		t.Errorf("tick$bound uses = %+v, want %+v", got, want)
 	}
-	if got := usesOf(byID["app/worker.run"], "(*app/worker.Server).tick$bound"); len(got) != 1 {
-		t.Errorf("run calls tick$bound at %q, want one place", got)
-	}
-
-	setup := byID["(*app/worker.Server).setup"]
-	wantUnresolved := Unresolved{At: "worker/worker.go:30:8", Reason: "call through a function value with no known callee"}
-	if len(setup.Unresolved) != 1 || setup.Unresolved[0] != wantUnresolved {
-		t.Errorf("setup unresolved = %+v, want [%+v]", setup.Unresolved, wantUnresolved)
+	// A call through a function value is counted, and linked to nothing.
+	if run := byID["app/worker.run"]; run.Dynamic != 1 || len(usesOf(run, "(*app/worker.Server).tick$bound")) != 0 {
+		t.Errorf("run: %d dynamic calls, uses %+v; want 1 and no use of tick$bound", run.Dynamic, run.Uses)
 	}
 	for id, f := range byID {
-		if id != setup.ID && len(f.Unresolved) > 0 {
+		if len(f.Unresolved) > 0 {
 			t.Errorf("%s: unexpected unresolved %+v", id, f.Unresolved)
 		}
 	}
@@ -81,9 +73,9 @@ func TestRunExtractsUses(t *testing.T) {
 }
 
 func TestRunLeavesOutCodeTheProgramDoesNotLink(t *testing.T) {
-	saveTargets := func(patterns ...string) (targets []string, mockBodies int) {
+	mocks := func(patterns ...string) (mockBodies int) {
 		t.Helper()
-		facts, err := Run("testdata/app", nil, patterns, true)
+		facts, err := Run("testdata/app", nil, patterns)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -91,35 +83,22 @@ func TestRunLeavesOutCodeTheProgramDoesNotLink(t *testing.T) {
 			if strings.Contains(f.ID, "app/mocks.") {
 				mockBodies++
 			}
-			if f.ID != "(*app/worker.Server).setup" {
-				continue
-			}
-			for _, u := range f.Uses {
-				if u.Via == "interface" || u.Via == "impl" {
-					targets = append(targets, u.Target)
-				}
-			}
 		}
-		return targets, mockBodies
+		return mockBodies
 	}
 
 	// The mock implements worker.Saver but only tests would import it.
-	targets, mockBodies := saveTargets("./cmd/...")
-	want := "(*app/store.Mem).Save (app/worker.Saver).Save"
-	if got := strings.Join(targets, " "); got != want || mockBodies != 0 {
-		t.Errorf("./cmd/...: Save links to %q with %d mock bodies, want %q and 0", got, mockBodies, want)
+	if n := mocks("./cmd/..."); n != 0 {
+		t.Errorf("./cmd/...: %d mock bodies, want 0", n)
 	}
-
 	// Asked for by name, it is analyzed like any other package.
-	targets, mockBodies = saveTargets("./...")
-	want = "(*app/mocks.Saver).Save " + want
-	if got := strings.Join(targets, " "); got != want || mockBodies == 0 {
-		t.Errorf("./...: Save links to %q with %d mock bodies, want %q and some", got, mockBodies, want)
+	if n := mocks("./..."); n == 0 {
+		t.Error("./...: no mock body")
 	}
 }
 
 func TestRunRejectsIllTypedCode(t *testing.T) {
-	_, err := Run("testdata/broken", nil, []string{"./..."}, true)
+	_, err := Run("testdata/broken", nil, []string{"./..."})
 	if err == nil || !strings.Contains(err.Error(), "load or type error") {
 		t.Fatalf("err = %v, want a load or type error", err)
 	}
@@ -128,7 +107,7 @@ func TestRunRejectsIllTypedCode(t *testing.T) {
 // cases loads the testdata/cases module and indexes its records by id.
 func cases(t *testing.T, tags ...string) (*Facts, map[string]Function) {
 	t.Helper()
-	facts, err := Run("testdata/cases", tags, []string{"./..."}, true)
+	facts, err := Run("testdata/cases", tags, []string{"./..."})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -139,7 +118,7 @@ func cases(t *testing.T, tags ...string) (*Facts, map[string]Function) {
 	return facts, byID
 }
 
-// reaches follows uses from entry the way a forbid-reach rule does.
+// reaches follows uses from entry the way a forbid-static-reach rule does.
 func reaches(byID map[string]Function, entry, target string) bool {
 	seen := map[string]bool{entry: true}
 	for queue := []string{entry}; len(queue) > 0; queue = queue[1:] {
@@ -165,44 +144,8 @@ func usesOf(f Function, target string) (at []string) {
 	return at
 }
 
-func TestRunReachesPackageInitializers(t *testing.T) {
-	_, byID := cases(t)
-	for _, entry := range []string{
-		"cases/initvar.Entry",  // a package-level variable initializer
-		"cases/initfunc.Entry", // a declared init function
-		"cases/cmd/prog.main",  // the initializer of an imported package
-	} {
-		if _, ok := byID[entry]; !ok {
-			t.Fatalf("%s is not in the facts", entry)
-		}
-		if !reaches(byID, entry, "cases/mw.CaptureBody") {
-			t.Errorf("%s does not reach the call made during package initialization", entry)
-		}
-	}
-}
-
-func TestRunReachesMethodsOfValuesConvertedToInterfaces(t *testing.T) {
-	_, byID := cases(t)
-	// The conversion is implicit: nothing in the source says where it is.
-	want := Use{"(cases/handed.quiet).String", "", "ref", "convert"}
-	found := false
-	for _, u := range byID["cases/handed.Entry"].Uses {
-		found = found || u == want
-	}
-	if !found {
-		t.Errorf("missing use %+v\ngot: %+v", want, byID["cases/handed.Entry"].Uses)
-	}
-	if !reaches(byID, "cases/handed.Entry", "cases/mw.CaptureBody") {
-		t.Error("a method fmt.Sprint can call on the value it is handed is not reachable")
-	}
-}
-
 func TestRunNamesGenericOrigins(t *testing.T) {
 	_, byID := cases(t)
-	// An instance is initialized with the package of its generic function.
-	if want := (Use{"cases/generic.init", "", "call", "init"}); !hasUse(byID["cases/generic.Capture[int]"], want) {
-		t.Errorf("Capture[int]: missing use %+v\ngot: %+v", want, byID["cases/generic.Capture[int]"].Uses)
-	}
 	for _, origin := range []string{"cases/generic.Capture", "(*cases/generic.Box[T]).Put", "(*cases/generic.Box[T]).Unused"} {
 		if _, ok := byID[origin]; !ok {
 			t.Errorf("%s has no record, so no rule can name it as entry", origin)
@@ -216,9 +159,6 @@ func TestRunNamesGenericOrigins(t *testing.T) {
 		// The origin's body calls a method of its type parameter; only the
 		// instances say which method that is.
 		{"cases/generic.Each", "cases/mw.CaptureBody"},
-		// The origin converts its type parameter to an interface; only the
-		// instances say which methods that hands to fmt.
-		{"cases/generic.Show", "cases/mw.CaptureBody"},
 	} {
 		if !reaches(byID, c.entry, c.target) {
 			t.Errorf("%s does not reach %s", c.entry, c.target)
@@ -351,8 +291,6 @@ func TestRunRecordsReferencesWhereTheNameIsWritten(t *testing.T) {
 		{"cases/generic.MethodValue", "(*cases/generic.Box[int]).Put$bound", "generic/generic.go:68:53"},
 		// The body of an instance is that of the generic function.
 		{"cases/generic.Hand[int]", "cases/mw.CaptureBody", "generic/generic.go:85:63"},
-		// A conversion that the source spells out has a position.
-		{"cases/handed.Explicit", "(cases/handed.quiet).String", "handed/handed.go:17:51"},
 	} {
 		if got := strings.Join(usesOf(byID[c.in], c.target), " "); got != c.want {
 			t.Errorf("%s uses %s at %q, want %q", c.in, c.target, got, c.want)
@@ -429,7 +367,7 @@ func TestRunGivesCompilerMadeBodiesTheirOwnID(t *testing.T) {
 		}
 	}
 	// A rule names the generic method; the wrapper leads there.
-	for _, entry := range []string{"cases/wrapped.stream", "cases/wrapped.Wrap", "cases/wrapped.WrapAgain"} {
+	for _, entry := range []string{"cases/wrapped.stream", "cases/wrapped.Wrap"} {
 		target := "(*cases/wrapped.S[T]).next"
 		if entry != "cases/wrapped.stream" {
 			target = "(cases/wrapped.Set[T]).Len"
@@ -443,7 +381,7 @@ func TestRunGivesCompilerMadeBodiesTheirOwnID(t *testing.T) {
 func TestRunWritesTheSameFactsEveryTime(t *testing.T) {
 	var first []byte
 	for i := range 8 {
-		facts, err := Run("testdata/cases", []string{"prod"}, []string{"./..."}, true)
+		facts, err := Run("testdata/cases", []string{"prod"}, []string{"./..."})
 		if err != nil {
 			t.Fatalf("run %d: %v", i, err)
 		}
@@ -456,41 +394,6 @@ func TestRunWritesTheSameFactsEveryTime(t *testing.T) {
 		} else if string(out) != string(first) {
 			t.Fatalf("run %d wrote facts that differ from those of run 0", i)
 		}
-	}
-}
-
-func TestRunReachesMethodsOfNestedTypes(t *testing.T) {
-	_, byID := cases(t)
-	for _, entry := range []string{
-		"Slice", "MapElem", "MapKey", "Array", "PointerToSlice", "Chan", "Field", "Embedded", "Anonymous",
-		"MarshalSlice", "MarshalAnonymous", "Unmarshal", "Template", "MethodResult", "EmbeddedInterface",
-		"FuncResult", "FuncParam", "MethodParam", "Alias",
-	} {
-		if _, ok := byID["cases/nested."+entry]; !ok {
-			t.Fatalf("cases/nested.%s is not in the facts", entry)
-		}
-		if !reaches(byID, "cases/nested."+entry, "cases/mw.CaptureBody") {
-			t.Errorf("%s: a method that reflection finds inside the converted value is not reachable", entry)
-		}
-	}
-	if reaches(byID, "cases/nested.None", "cases/mw.CaptureBody") {
-		t.Error("None converts no type with methods, yet reaches the target")
-	}
-	// Dependencies have no bodies in the facts; a wrapper that only calls
-	// into one leads nowhere.
-	for _, u := range byID["cases/nested.Dependency"].Uses {
-		if u.Via == "convert" {
-			t.Errorf("Dependency: use of a method that stays inside a dependency: %+v", u)
-		}
-	}
-}
-
-// The body of a generic method that is never instantiated is the only place
-// that mentions what it converts.
-func TestRunRecordsWhatOnlyAGenericBodyMentions(t *testing.T) {
-	_, byID := cases(t)
-	if !reaches(byID, "(*cases/generic.Box[T]).Describe", "cases/mw.CaptureBody") {
-		t.Error("what the method of a type nested in a parameterized type calls is not reachable")
 	}
 }
 
@@ -521,14 +424,6 @@ func TestRunReportsReferencesToFunctionsWithoutBody(t *testing.T) {
 	}
 }
 
-func TestRunReportsMethodsWithoutBodyHandedToDependencies(t *testing.T) {
-	_, byID := cases(t)
-	want := Unresolved{At: "", Reason: "(cases/nobody.opaque).String has no Go body (assembly or //go:linkname)", Target: "(cases/nobody.opaque).String"}
-	if got := byID["cases/nobody.EntryMethod"].Unresolved; len(got) != 1 || got[0] != want {
-		t.Errorf("unresolved = %+v, want [%+v]", got, want)
-	}
-}
-
 func TestRunReportsCallsToFunctionsWithoutBodyInAnotherPackage(t *testing.T) {
 	_, byID := cases(t)
 	want := Unresolved{At: "nobody/user/user.go:8:48", Reason: "cases/nobody.Capture has no Go body (assembly or //go:linkname)", Target: "cases/nobody.Capture"}
@@ -539,7 +434,7 @@ func TestRunReportsCallsToFunctionsWithoutBodyInAnotherPackage(t *testing.T) {
 
 // With the prod tag, tagged imports a package that nothing else imports.
 func TestRunFollowsImportsOfTaggedFiles(t *testing.T) {
-	facts, err := Run("testdata/cases", []string{"prod"}, []string{"./tagged"}, true)
+	facts, err := Run("testdata/cases", []string{"prod"}, []string{"./tagged"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -553,7 +448,7 @@ func TestRunFollowsImportsOfTaggedFiles(t *testing.T) {
 }
 
 func TestRunRejectsABuildConfigurationGoCannotRead(t *testing.T) {
-	_, err := Run("testdata/cases", []string{"'"}, []string{"./mw"}, true)
+	_, err := Run("testdata/cases", []string{"'"}, []string{"./mw"})
 	if err == nil || !strings.Contains(err.Error(), "build configuration") {
 		t.Fatalf("err = %v, want one about the build configuration", err)
 	}
@@ -624,12 +519,13 @@ func TestRunSaysWhatWasAnalyzed(t *testing.T) {
 	}
 }
 
-// A dependency's bodies are not analyzed. What its generic functions and the
-// methods of its generic types do with a type argument is not seen, so each
-// type argument counts as converted to an interface where the instance is
-// called or referenced.
-func TestRunReachesMethodsOfTypeArgumentsOfDependencies(t *testing.T) {
-	facts, err := Run("testdata/dep/user", nil, []string{"./..."}, true)
+// A dependency's bodies are not analyzed. An instance of an analyzed generic
+// type that only a dependency is handed, as a type argument or inside a value
+// converted to an interface, can be called there; it is found all the same,
+// and its generic method leads to it, so that forbid-static-reach searches
+// what the instance calls.
+func TestRunRecordsTheInstancesOnlyADependencyIsHanded(t *testing.T) {
+	facts, err := Run("testdata/dep/user", nil, []string{"./..."})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -637,137 +533,43 @@ func TestRunReachesMethodsOfTypeArgumentsOfDependencies(t *testing.T) {
 	for _, f := range facts.Functions {
 		byID[f.ID] = f
 	}
-	for _, entry := range []string{"Show", "Box", "Each", "Ref", "BoxRef", "Tag", "Nested", "ThroughQ", "Second", "Instance", "SecondOfType", "PointerInTag"} {
-		if _, ok := byID["depuser/use."+entry]; !ok {
-			t.Fatalf("depuser/use.%s is not in the facts", entry)
-		}
-		if !reaches(byID, "depuser/use."+entry, "depuser/mw.Capture") {
-			t.Errorf("%s: a method of the type argument handed to the dependency is not reachable", entry)
-		}
-	}
-	// A type argument of an analyzed generic function or type is handed to
-	// nothing: what its bodies do with it is in the facts.
-	if _, analyzed := cases(t); reaches(analyzed, "cases/generic.EntryKeep", "cases/mw.CaptureBody") {
-		t.Error("EntryKeep hands no dependency a type argument and converts no value that holds one, yet reaches the target")
-	}
-	if reaches(byID, "depuser/use.None", "depuser/mw.Capture") {
-		t.Error("None hands the dependency no type with methods, yet reaches the target")
-	}
-	// The methods are referenced where the instance is called or named.
-	for _, c := range []struct{ in, target, want string }{
-		{"depuser/use.Show", "(depuser/use.Q).String", "use/use.go:17:35"},
-		{"depuser/use.Show", "(depuser/use.Q).Do", "use/use.go:17:35"},
-		{"depuser/use.Box", "(depuser/use.Q).String", "use/use.go:20:52"},
-		{"depuser/use.Each", "(depuser/use.Q).Do", "use/use.go:23:21"},
-		{"depuser/use.Ref", "(depuser/use.Q).String", "use/use.go:26:38"},
-		{"depuser/use.Nested", "(*depuser/use.P).String", "use/use.go:39:37"},
-		// A rule names the generic method; the instance leads to what it calls.
-		{"depuser/use.Instance", "(depuser/use.wrap[depuser/use.Q]).String", "use/use.go:57:39"},
-		{"depuser/use.Instance", "(depuser/use.wrap[T]).String", "use/use.go:57:39"},
+	for generic, instance := range map[string]string{
+		"(depuser/use.wrap[T]).String":       "(depuser/use.wrap[depuser/use.Q]).String",
+		"(depuser/found.shown[T]).String":    "(depuser/found.shown[int]).String",
+		"(depuser/found.tagged[T]).String":   "(depuser/found.tagged[int]).String",
+		"(depuser/found.boxed[T]).String":    "(depuser/found.boxed[int]).String",
+		"(depuser/found.calls[T]).String":    "(depuser/found.calls[int]).String",
+		"(depuser/found.refs[T]).String":     "(depuser/found.refs[int]).String",
+		"(depuser/found.converts[T]).String": "(depuser/found.converts[int]).String",
+		"(depuser/found.mixed[T]).A":         "(depuser/found.mixed[int]).A",
+		"(depuser/found.plain[T]).Only":      "(depuser/found.plain[int]).Only",
 	} {
-		if got := strings.Join(usesOf(byID[c.in], c.target), " "); got != c.want {
-			t.Errorf("%s uses %s at %q, want %q", c.in, c.target, got, c.want)
+		if !hasUse(byID[generic], Use{instance, "", "call", "instance"}) {
+			t.Errorf("%s does not lead to its instance %s\ngot: %+v", generic, instance, byID[generic].Uses)
 		}
 	}
-	if want := (Use{"(depuser/use.Q).String", "use/use.go:17:35", "ref", "convert"}); !hasUse(byID["depuser/use.Show"], want) {
-		t.Errorf("Show: missing use %+v\ngot: %+v", want, byID["depuser/use.Show"].Uses)
-	}
-	// The instance belongs to the package of its generic function, which
-	// was not analyzed, so it has no record.
-	for _, want := range []Unrecorded{{"deplib/d.Show[depuser/use.Q]", "deplib/d", "deplib/d.Show"}, {"(deplib/d.Box[depuser/use.Q]).String", "deplib/d", "(deplib/d.Box[T]).String"}} {
-		if !slices.Contains(facts.Unrecorded, want) {
-			t.Errorf("unrecorded functions lack %+v\ngot: %+v", want, facts.Unrecorded)
-		}
-	}
-}
-
-// A body that nothing in the analyzed packages calls or converts, such as
-// the method of an instance of a generic type that only a dependency is
-// handed, is linked like any other: its interface calls to every
-// implementation, its calls through function values to every function whose
-// value is taken.
-func TestRunLinksTheBodiesOnlyADependencyReaches(t *testing.T) {
-	facts, err := Run("testdata/dep/user", nil, []string{"./..."}, true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	byID := map[string]Function{}
-	for _, f := range facts.Functions {
-		byID[f.ID] = f
-	}
-	for _, entry := range []string{"Direct", "Handed", "InBox", "ByMethod", "FuncValue"} {
-		if _, ok := byID["depuser/found."+entry]; !ok {
-			t.Fatalf("depuser/found.%s is not in the facts", entry)
-		}
-		if !reaches(byID, "depuser/found."+entry, "depuser/mw.Capture") {
-			t.Errorf("%s: what the body handed to the dependency calls is not reachable", entry)
-		}
+	// Only the instance says which Do the body calls.
+	if !reaches(byID, "(depuser/use.wrap[T]).String", "(depuser/use.Q).Do") || !reaches(byID, "(depuser/use.wrap[T]).String", "depuser/mw.Capture") {
+		t.Error("(wrap[T]).String does not reach what its instance over Q calls")
 	}
 	for _, c := range []struct {
 		in   string
 		want Use
 	}{
 		{"(depuser/found.shown[int]).String", Use{"(depuser/found.I).Do", "found/found.go:29:45", "call", "interface"}},
-		{"(depuser/found.shown[int]).String", Use{"(depuser/found.impl).Do", "found/found.go:29:45", "call", "impl"}},
-		{"(depuser/found.tagged[int]).String", Use{"(depuser/found.impl).Do", "found/found.go:36:46", "call", "impl"}},
-		{"(depuser/found.boxed[int]).String", Use{"(depuser/found.impl).Do", "found/found.go:44:45", "call", "impl"}},
-		{"(depuser/found.calls[int]).String", Use{"depuser/found.capture", "found/found.go:57:39", "call", "funcvalue"}},
 		{"(depuser/found.refs[int]).String", Use{"depuser/found.capture", "found/found.go:64:41", "ref", "static"}},
-		{"(depuser/found.converts[int]).String", Use{"(depuser/found.impl).Do", "", "ref", "convert"}},
 	} {
 		if !hasUse(byID[c.in], c.want) {
 			t.Errorf("%s: missing use %+v\ngot: %+v", c.in, c.want, byID[c.in].Uses)
 		}
 	}
-}
-
-// An interface call is linked to the methods of every type that can be in
-// the interface, also of one that only a dependency is handed, and to the
-// methods the compiler makes for it: that of a pointer for a method of the
-// value, and that of a struct for a method of an embedded field.
-func TestRunLinksInterfaceCallsToTypesOnlyADependencyIsHanded(t *testing.T) {
-	facts, err := Run("testdata/dep/user", nil, []string{"./..."}, true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	byID := map[string]Function{}
-	for _, f := range facts.Functions {
-		byID[f.ID] = f
-	}
-	for _, c := range []struct{ in, callee, runs string }{
-		{"depuser/found.CallL", "(depuser/found.plain[int]).Only", "(depuser/found.plain[int]).Only"},
-		{"depuser/found.CallQuiet", "(depuser/found.hush).do", "(depuser/found.hush).do"},
-		{"depuser/found.CallJ", "(*depuser/found.mixed[int]).A", "(depuser/found.mixed[int]).A"},
-		{"depuser/found.CallK", "(depuser/found.joined[int]).A", "(depuser/found.partA).A"},
-	} {
-		if got := usesOf(byID[c.in], c.callee); len(got) != 1 {
-			t.Errorf("%s calls %s %d times, want once\ngot: %+v", c.in, c.callee, len(got), byID[c.in].Uses)
+	// An instance of the dependency's generic function belongs to the
+	// package of its generic function, which was not analyzed, so it has no
+	// record.
+	for _, want := range []Unrecorded{{"deplib/d.Show[depuser/use.Q]", "deplib/d", "deplib/d.Show"}, {"(deplib/d.Box[depuser/use.Q]).String", "deplib/d", "(deplib/d.Box[T]).String"}} {
+		if !slices.Contains(facts.Unrecorded, want) {
+			t.Errorf("unrecorded functions lack %+v\ngot: %+v", want, facts.Unrecorded)
 		}
-		if !reaches(byID, c.in, c.runs) || !reaches(byID, c.in, "depuser/mw.Capture") {
-			t.Errorf("%s does not reach %s and what it calls", c.in, c.runs)
-		}
-	}
-	// J and K both have a method A; a type implements only one of them.
-	if got := usesOf(byID["depuser/found.CallJ"], "(depuser/found.joined[int]).A"); len(got) != 0 {
-		t.Errorf("CallJ calls the A of a type that does not implement J\ngot: %+v", byID["depuser/found.CallJ"].Uses)
-	}
-	// A generic method is no implementation; its instances are.
-	if got := usesOf(byID["depuser/found.CallL"], "(depuser/found.plain[T]).Only"); len(got) != 1 {
-		t.Errorf("CallL uses the generic method %d times, want once, for its instance\ngot: %+v", len(got), byID["depuser/found.CallL"].Uses)
-	}
-}
-
-// Two bodies that share a record each have calls of their own that cannot be
-// followed; the record holds those of both.
-func TestRunKeepsTheUnresolvedCallsOfEveryBodyOfARecord(t *testing.T) {
-	_, byID := cases(t)
-	const noBody = " has no Go body (assembly or //go:linkname)"
-	want := []Unresolved{
-		{At: "", Reason: "(cases/nobody.mute).Do" + noBody, Target: "(cases/nobody.mute).Do"},
-		{At: "", Reason: "(cases/nobody.still).Do" + noBody, Target: "(cases/nobody.still).Do"},
-	}
-	if got := byID["cases/nobody.Print[cases/nobody.local]"].Unresolved; !reflect.DeepEqual(got, want) {
-		t.Errorf("unresolved = %+v, want %+v", got, want)
 	}
 }
 
@@ -811,19 +613,15 @@ func TestRunTellsTheKindsOfUseApart(t *testing.T) {
 		{"MethodValue", []Use{{method, "edges/edges.go:20:45", "ref", "static"}, {method + "$bound", "edges/edges.go:20:45", "ref", "static"}}},
 		{"MethodExpr", []Use{{method, "edges/edges.go:22:44", "ref", "static"}, {method + "$thunk", "edges/edges.go:22:44", "ref", "static"}}},
 		{"MethodExprCall", []Use{{method, "edges/edges.go:24:31", "call", "static"}, {method + "$thunk", "edges/edges.go:24:31", "call", "static"}}},
-		// Written: the method of an interface. Made: the methods the call
-		// may run.
-		{"InterfaceCall", []Use{
-			{"(*cases/edges.impl).Do", "edges/edges.go:26:34", "call", "impl"},
-			{abstract, "edges/edges.go:26:34", "call", "interface"},
-			{"(cases/edges.impl).Do", "edges/edges.go:26:34", "call", "impl"},
-		}},
+		// Written: the method of an interface, not the methods the call may
+		// run.
+		{"InterfaceCall", []Use{{abstract, "edges/edges.go:26:34", "call", "interface"}}},
 		{"InterfaceMethodValue", []Use{{abstract, "edges/edges.go:28:57", "ref", "interface"}, {abstract + "$bound", "edges/edges.go:28:57", "ref", "static"}}},
 		{"InterfaceMethodExpr", []Use{{abstract, "edges/edges.go:32:59", "ref", "interface"}, {abstract + "$thunk", "edges/edges.go:32:59", "ref", "static"}}},
-		// Made: the methods a value carries into an interface.
-		{"Convert", []Use{{"(cases/edges.impl).Do", "", "ref", "convert"}}},
-		// Made: the functions of that signature whose value is taken.
-		{"FuncValue", []Use{{target, "edges/edges.go:36:34", "call", "funcvalue"}}},
+		// No use: a conversion to an interface, and a call through a
+		// function value.
+		{"Convert", []Use{}},
+		{"FuncValue", []Use{}},
 		// Made: the instances of a generic function.
 		{"Generic", []Use{{"cases/edges.Generic[int]", "", "call", "instance"}, {target, "edges/edges.go:38:34", "call", "static"}}},
 		{"Instance", []Use{{"cases/edges.Generic", "edges/edges.go:40:26", "call", "static"}, {"cases/edges.Generic[int]", "edges/edges.go:40:26", "call", "static"}}},
@@ -837,8 +635,7 @@ func TestRunTellsTheKindsOfUseApart(t *testing.T) {
 			{abstract, "edges/edges.go:57:79", "ref", "interface"}, {abstract + "$bound", "edges/edges.go:57:79", "ref", "static"}, {abstract + "$thunk", "edges/edges.go:57:79", "ref", "static"},
 		}},
 	} {
-		// Made: the package initializer, which every function uses.
-		want := append([]Use{{"cases/edges.init", "", "call", "init"}}, c.want...)
+		want := c.want
 		slices.SortFunc(want, func(a, b Use) int { return cmp.Or(strings.Compare(a.At, b.At), strings.Compare(a.Target, b.Target)) })
 		if got := byID["cases/edges."+c.in].Uses; !reflect.DeepEqual(got, want) {
 			t.Errorf("%s uses\n%+v, want\n%+v", c.in, got, want)
@@ -848,35 +645,32 @@ func TestRunTellsTheKindsOfUseApart(t *testing.T) {
 	for id, want := range map[string][]Use{
 		method + "$bound":   {{method, "", "call", "static"}},
 		method + "$thunk":   {{method, "", "call", "static"}},
-		abstract + "$bound": {{"(*cases/edges.impl).Do", "", "call", "impl"}, {abstract, "", "call", "interface"}, {"(cases/edges.impl).Do", "", "call", "impl"}},
+		abstract + "$bound": {{abstract, "", "call", "interface"}},
 	} {
 		if got := byID[id].Uses; !reflect.DeepEqual(got, want) {
 			t.Errorf("%s uses\n%+v, want\n%+v", id, got, want)
-		}
-	}
-	// The calls a package initializer makes of the initializers of the
-	// packages it imports, and of the init functions its package declares,
-	// are not written anywhere either.
-	for _, c := range []struct{ in, target string }{
-		{"cases/initfunc.init", "cases/mw.init"},
-		{"cases/initfunc.init", "cases/initfunc.init#1"},
-		{"cases/cmd/prog.init", "cases/initvar.init"},
-	} {
-		if want := (Use{c.target, "", "call", "init"}); !hasUse(byID[c.in], want) {
-			t.Errorf("%s: missing use %+v\ngot: %+v", c.in, want, byID[c.in].Uses)
 		}
 	}
 	// What a declared init function calls is written like any other call.
 	if want := (Use{"cases/mw.CaptureBody", "initfunc/initfunc.go:7:39", "call", "static"}); !hasUse(byID["cases/initfunc.init#1"], want) {
 		t.Errorf("init#1: missing use %+v\ngot: %+v", want, byID["cases/initfunc.init#1"].Uses)
 	}
-	for _, f := range byID {
-		for _, u := range f.Uses {
-			if rec, ok := byID[u.Target]; u.Via != "init" && (strings.HasSuffix(u.Target, ".init") || strings.Contains(u.Target, ".init#")) {
-				t.Errorf("%s: use of an initializer that is not marked as one: %+v (record: %v %+v)", f.ID, u, ok, rec.At)
-			}
-			if !slices.Contains([]string{"call static", "ref static", "call interface", "ref interface", "call impl", "ref convert", "call funcvalue", "call init", "call instance"}, u.Kind+" "+u.Via) {
-				t.Errorf("%s: use of no known kind: %+v", f.ID, u)
+	// No source writes a call of a package initializer or of an init
+	// function, nor can one; the calls the compiler makes of them are no
+	// uses. Every use is one of the three kinds.
+	for _, dir := range []string{"testdata/cases", "testdata/app", "testdata/dep/user"} {
+		facts, err := Run(dir, nil, []string{"./..."})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, f := range facts.Functions {
+			for _, u := range f.Uses {
+				if strings.HasSuffix(u.Target, ".init") || strings.Contains(u.Target, ".init#") {
+					t.Errorf("%s: %s uses an initializer: %+v", dir, f.ID, u)
+				}
+				if !slices.Contains([]string{"call static", "ref static", "call interface", "ref interface", "call instance"}, u.Kind+" "+u.Via) {
+					t.Errorf("%s: %s: use of no known kind: %+v", dir, f.ID, u)
+				}
 			}
 		}
 	}
@@ -885,7 +679,7 @@ func TestRunTellsTheKindsOfUseApart(t *testing.T) {
 // A use of a function the compiler makes to stand for a method is a use of
 // that method where the source writes its name, in a generic body too.
 func TestRunRecordsUsesOfWrappersAsUsesOfTheMethod(t *testing.T) {
-	facts, err := Run("testdata/app", nil, []string{"./cmd/..."}, true)
+	facts, err := Run("testdata/app", nil, []string{"./cmd/..."})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -973,21 +767,15 @@ func TestRunCountsCallsThroughInterfacesAndFunctionValues(t *testing.T) {
 }
 
 // A generic body that is never instantiated is the only one that makes its
-// calls, so they are linked there: a call through an interface to every
-// implementation, and a call through the constraint of a type parameter to
-// every type that satisfies the constraint.
-func TestRunLinksInterfaceCallsInGenericBodies(t *testing.T) {
+// calls: a call through an interface, or through the constraint of a type
+// parameter, is a use of the method of the interface there, and is counted.
+func TestRunCountsInterfaceCallsInGenericBodies(t *testing.T) {
 	_, byID := cases(t)
 	for in, at := range map[string]string{
 		"cases/edges.OriginInterfaceCall":  "edges/edges.go:43:47",
 		"cases/edges.OriginConstraintCall": "edges/edges.go:45:46",
 	} {
-		want := []Use{
-			{"cases/edges.init", "", "call", "init"},
-			{"(*cases/edges.impl).Do", at, "call", "impl"},
-			{"(cases/edges.Doer).Do", at, "call", "interface"},
-			{"(cases/edges.impl).Do", at, "call", "impl"},
-		}
+		want := []Use{{"(cases/edges.Doer).Do", at, "call", "interface"}}
 		if got := byID[in].Uses; !reflect.DeepEqual(got, want) {
 			t.Errorf("%s uses\n%+v, want\n%+v", in, got, want)
 		}
@@ -1177,8 +965,8 @@ func TestRunListsTheDeclaredFunctions(t *testing.T) {
 func TestRunCountsReflectiveCalls(t *testing.T) {
 	_, byID := cases(t)
 	rec := byID["cases/written.Unfollowed"]
-	if rec.Dynamic != 2 || rec.Reflective != 1 || len(rec.Unresolved) != 3 {
-		t.Errorf("Unfollowed: %d dynamic calls, %d reflective calls, unresolved %+v; want 2, 1, and the call through a function value, the use of a function without a body and the reflective call", rec.Dynamic, rec.Reflective, rec.Unresolved)
+	if rec.Dynamic != 2 || rec.Reflective != 1 || len(rec.Unresolved) != 1 {
+		t.Errorf("Unfollowed: %d dynamic calls, %d reflective calls, unresolved %+v; want 2, 1, and the use of a function without a body", rec.Dynamic, rec.Reflective, rec.Unresolved)
 	}
 	if rec := byID["cases/written.Methods"]; rec.Reflective != 0 {
 		t.Errorf("Methods: %d reflective calls, want 0", rec.Reflective)
@@ -1190,7 +978,7 @@ func TestRunCountsReflectiveCalls(t *testing.T) {
 // what one place writes.
 func TestRunRecordsNoUseTwiceAtOnePosition(t *testing.T) {
 	for _, dir := range []string{"testdata/cases", "testdata/app", "testdata/dep/user"} {
-		facts, err := Run(dir, nil, []string{"./..."}, true)
+		facts, err := Run(dir, nil, []string{"./..."})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1217,7 +1005,7 @@ func TestRunRecordsNoUseTwiceAtOnePosition(t *testing.T) {
 func TestRunSaysWhatAnUnrecordedFunctionStandsFor(t *testing.T) {
 	standsFor := map[string]string{}
 	for _, dir := range []string{"testdata/cases", "testdata/dep/user"} {
-		facts, err := Run(dir, nil, []string{"./..."}, true)
+		facts, err := Run(dir, nil, []string{"./..."})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1327,10 +1115,8 @@ func TestRunWritesPackageLevelUsesInThePackageInitializer(t *testing.T) {
 // the same code, and their calls are at the same places.
 func TestRunCountsTheCallsOfBodiesThatShareARecordOnce(t *testing.T) {
 	_, byID := cases(t)
-	rec, ok := byID["cases/written.callEach[cases/written.local]"]
-	want := []Unresolved{{At: "written/written.go:173:52", Reason: "reflective call"}}
-	if !ok || rec.Reflective != 1 || !reflect.DeepEqual(rec.Unresolved, want) {
-		t.Errorf("callEach[local]: has a record: %v, %d reflective calls, unresolved %+v; want 1 and %+v", ok, rec.Reflective, rec.Unresolved, want)
+	if rec, ok := byID["cases/written.callEach[cases/written.local]"]; !ok || rec.Reflective != 1 {
+		t.Errorf("callEach[local]: has a record: %v, %d reflective calls; want 1", ok, rec.Reflective)
 	}
 	for _, id := range []string{"cases/written.ReflectsFirst", "cases/written.ReflectsSecond"} {
 		if got := usesOf(byID[id], "cases/written.callEach[cases/written.local]"); len(got) != 1 {
@@ -1381,7 +1167,7 @@ func TestRunNamesTheMethodsOfUnnamedInterfacesByTheInterface(t *testing.T) {
 	}
 	// No name is left that does not say which interface it means.
 	for _, dir := range []string{"testdata/cases", "testdata/app", "testdata/dep/user"} {
-		facts, err := Run(dir, nil, []string{"./..."}, true)
+		facts, err := Run(dir, nil, []string{"./..."})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1412,7 +1198,7 @@ func TestRunNamesTheMethodsOfUnnamedInterfacesByTheInterface(t *testing.T) {
 	}
 	// A dependency's interface that embeds one without a name says so the
 	// same way, and the name it points to is one a rule may use.
-	dep, err := Run("testdata/dep/user", nil, []string{"./..."}, true)
+	dep, err := Run("testdata/dep/user", nil, []string{"./..."})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1429,7 +1215,7 @@ func TestRunNamesTheMethodsOfUnnamedInterfacesByTheInterface(t *testing.T) {
 // is an error is no call through the interface.
 func TestRunDeclaresTheMethodOfTheBuiltinError(t *testing.T) {
 	for _, dir := range []string{"testdata/cases", "testdata/app"} {
-		facts, err := Run(dir, nil, []string{"./..."}, true)
+		facts, err := Run(dir, nil, []string{"./..."})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1806,7 +1592,7 @@ func TestRunListsTheMethodsNamedThroughAnAlias(t *testing.T) {
 	}
 	// A dependency lists the names it exports, and an alias for an
 	// interface the methods of the interface.
-	dep, err := Run("testdata/dep/user", nil, []string{"./..."}, true)
+	dep, err := Run("testdata/dep/user", nil, []string{"./..."})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1867,82 +1653,6 @@ func TestRunWritesAnInterfaceWithoutANameByItsParts(t *testing.T) {
 	} {
 		if len(usesOf(byID[id], want)) != 1 {
 			t.Errorf("%s: want one use of %s\ngot: %q", id, want, targets(byID[id]))
-		}
-	}
-}
-
-// Without derived, the facts hold none of the uses the front-end derives
-// (impl, convert, funcvalue, init), nor the unresolved calls that only they
-// and forbid-reach need, and say so. Everything else is the same: the
-// records, what the source writes, the uses of the functions the compiler
-// makes and of the instances of a generic function, the counts, and the
-// lists a rule is checked against.
-func TestRunWritesDerivedUsesOnlyWhenAsked(t *testing.T) {
-	derivedVia := map[string]bool{"impl": true, "convert": true, "funcvalue": true, "init": true}
-	for _, dir := range []string{"testdata/cases", "testdata/app", "testdata/dep/user"} {
-		with, err := Run(dir, nil, []string{"./..."}, true)
-		if err != nil {
-			t.Fatal(err)
-		}
-		without, err := Run(dir, nil, []string{"./..."}, false)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !with.DerivedUses || without.DerivedUses {
-			t.Errorf("%s: derived_uses is %v with derived and %v without", dir, with.DerivedUses, without.DerivedUses)
-		}
-		derived := 0
-		for _, f := range with.Functions {
-			for _, u := range f.Uses {
-				if derivedVia[u.Via] {
-					derived++
-				}
-			}
-		}
-		if derived == 0 {
-			t.Errorf("%s: no derived use with derived", dir)
-		}
-		if len(with.Functions) != len(without.Functions) || with.FunctionCount != without.FunctionCount {
-			t.Fatalf("%s: %d records with derived, %d without", dir, len(with.Functions), len(without.Functions))
-		}
-		for i, w := range with.Functions {
-			got := without.Functions[i]
-			// The uses that remain, and the calls without a body that they
-			// name, are those of the facts with derived uses.
-			kept := Function{ID: w.ID, Pkg: w.Pkg, Parent: w.Parent, StandsFor: w.StandsFor, At: w.At, Dynamic: w.Dynamic, Reflective: w.Reflective, Uses: []Use{}, Unresolved: []Unresolved{}}
-			for _, u := range w.Uses {
-				if !derivedVia[u.Via] {
-					kept.Uses = append(kept.Uses, u)
-				}
-			}
-			for _, n := range w.Unresolved {
-				if n.Target != "" && slices.ContainsFunc(kept.Uses, func(u Use) bool { return u.Target == n.Target && u.At == n.At }) {
-					kept.Unresolved = append(kept.Unresolved, n)
-				}
-			}
-			if !reflect.DeepEqual(got, kept) {
-				t.Errorf("%s: without derived uses the record is\n%+v\nwant\n%+v", dir, got, kept)
-			}
-		}
-		if !reflect.DeepEqual(with.Packages, without.Packages) || !reflect.DeepEqual(with.Declared, without.Declared) || !reflect.DeepEqual(with.Embedded, without.Embedded) || !reflect.DeepEqual(with.Aliases, without.Aliases) || !reflect.DeepEqual(with.Allows, without.Allows) {
-			t.Errorf("%s: the lists differ with derived uses and without", dir)
-		}
-		// Every function a remaining use names is listed as it is with
-		// derived uses, and nothing else.
-		named := map[string]bool{}
-		for _, f := range without.Functions {
-			for _, u := range f.Uses {
-				named[u.Target] = true
-			}
-		}
-		want := []Unrecorded{}
-		for _, n := range with.Unrecorded {
-			if named[n.ID] {
-				want = append(want, n)
-			}
-		}
-		if !reflect.DeepEqual(without.Unrecorded, want) {
-			t.Errorf("%s: without derived uses the unrecorded functions are\n%+v\nwant\n%+v", dir, without.Unrecorded, want)
 		}
 	}
 }

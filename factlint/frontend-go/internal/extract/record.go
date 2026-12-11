@@ -11,7 +11,6 @@ import (
 
 	"golang.org/x/tools/go/packages"
 	"golang.org/x/tools/go/ssa"
-	"golang.org/x/tools/go/types/typeutil"
 )
 
 // records is what record makes: one record per id, and every function a
@@ -62,23 +61,19 @@ type body struct {
 // source of a package names what it uses: a declared function (via
 // static), the method of an interface (via interface). Those are read from
 // the source, where they are there whatever the compiler builds of them.
-// Everything else is read from the instructions: what the front-end makes
-// of a call, the functions the compiler makes, which no source names, and
+// Everything else is read from the instructions: the instances of a generic
+// function, the functions the compiler makes, which no source names, and
 // all of a body the compiler makes. target may be nil for a use via
 // interface, of a method that is no function body.
 func (b *body) writes(via string, target *ssa.Function) bool {
 	return b.source && (via == "interface" || via == "static" && target.Pkg != nil)
 }
 
-// A recorder makes the records of the bodies found. With derived, it also
-// records the uses the front-end derives; links then says what the calls
-// may run whose callee the type checker does not know.
+// A recorder makes the records of the bodies found.
 type recorder struct {
-	p       *program
-	found   *found
-	names   *namer
-	derived bool
-	links   *links
+	p     *program
+	found *found
+	names *namer
 	// bodiless holds the functions of the analyzed packages that a use
 	// names and that have no body; abstract, the methods of interfaces that
 	// a use names.
@@ -90,11 +85,8 @@ type recorder struct {
 // every function without a name, for which the compiler builds nothing.
 // Every use in a body is kept, so that a second use on a line is one more
 // finding than the baseline holds.
-func record(p *program, f *found, names *namer, derived bool) (*records, error) {
-	r := &recorder{p: p, found: f, names: names, derived: derived, bodiless: map[string]bool{}, abstract: map[string]bool{}, records: records{byID: map[string]*Function{}, used: map[Unrecorded]bool{}}}
-	if derived {
-		r.links = newLinks(f)
-	}
+func record(p *program, f *found, names *namer) (*records, error) {
+	r := &recorder{p: p, found: f, names: names, bodiless: map[string]bool{}, abstract: map[string]bool{}, records: records{byID: map[string]*Function{}, used: map[Unrecorded]bool{}}}
 	// built holds the declarations whose bodies have a record.
 	built := map[ast.Node]bool{}
 	for fn := range f.fns {
@@ -119,31 +111,11 @@ func record(p *program, f *found, names *namer, derived bool) (*records, error) 
 		}
 	}
 	// A use of a function without a body is unresolved where it is, once
-	// for each use there that is not derived; where there is none, once
-	// for each derived use. A derived use thus adds no entry where a use
-	// the facts hold without -derived has one, and the entries of those
-	// uses are the same with derived uses and without.
+	// for each use.
 	for _, rec := range r.byID {
-		written, derivedOnly := map[Unresolved]int{}, map[Unresolved]int{}
 		for _, u := range rec.Uses {
-			if !r.bodiless[u.Target] {
-				continue
-			}
-			n := Unresolved{At: u.At, Reason: u.Target + " has no Go body (assembly or //go:linkname)", Target: u.Target}
-			if u.Via == "impl" || u.Via == "convert" || u.Via == "funcvalue" || u.Via == "init" {
-				derivedOnly[n]++
-			} else {
-				written[n]++
-			}
-		}
-		for n, count := range derivedOnly {
-			if written[n] == 0 {
-				written[n] = count
-			}
-		}
-		for n, count := range written {
-			for range count {
-				rec.Unresolved = append(rec.Unresolved, n)
+			if r.bodiless[u.Target] {
+				rec.Unresolved = append(rec.Unresolved, Unresolved{At: u.At, Reason: u.Target + " has no Go body (assembly or //go:linkname)", Target: u.Target})
 			}
 		}
 	}
@@ -292,7 +264,6 @@ func (r *recorder) keep(body *Function) error {
 	rec.Dynamic = max(rec.Dynamic, body.Dynamic)
 	rec.Reflective = max(rec.Reflective, body.Reflective)
 	rec.Uses = union(rec.Uses, body.Uses)
-	rec.Unresolved = union(rec.Unresolved, body.Unresolved)
 	return nil
 }
 
@@ -359,18 +330,11 @@ func (r *recorder) write(b *body) error {
 }
 
 // compile records in b what its instructions say that the source does not:
-// the uses of the functions the compiler makes, and, with derived, what the
-// front-end makes of a call. The calls through an interface or a function
-// value, and the reflective ones, are counted either way.
+// the instances of a generic function and the uses of the functions the
+// compiler makes. It counts the calls through an interface or a function
+// value, and the reflective ones, which no use stands for.
 func (r *recorder) compile(b *body) {
 	fn, rec := b.fn, b.rec
-	// A function runs only after its package is initialized, and that
-	// initializer calls those of the imported packages.
-	if pkg := home(fn); pkg != nil && r.derived {
-		if init := pkg.Func("init"); init != nil && init != fn {
-			r.add(b, init, "", "call", "init", nil)
-		}
-	}
 	// The body of a generic function leaves open what its type parameters
 	// stand for; its instances do not.
 	for _, instance := range r.found.instances[fn] {
@@ -402,47 +366,18 @@ func (r *recorder) compile(b *body) {
 					if !b.writes("interface", nil) {
 						r.nameAbstract(rec, cc.Method, cc.Value.Type(), at, "call", nil)
 					}
-					if !r.derived {
-						break
-					}
-					// Two instances of one generic method both stand for
-					// it, and bodies that share an id are one function.
-					once := map[string]bool{}
-					for _, m := range r.links.implementing(cc) {
-						r.add(b, m, at, "call", "impl", once)
-					}
-				case callee != nil:
-					// A package initializer calls those of the imported
-					// packages and the init functions its package declares;
-					// no source writes those calls.
-					via := "static"
-					if callee.Synthetic == "package initializer" || strings.HasPrefix(callee.Name(), "init#") {
-						via = "init"
-					}
-					if via == "static" || r.derived {
-						r.add(b, callee, at, "call", via, nil)
-					}
+				// A package initializer calls those of the imported packages
+				// and the init functions its package declares; no source
+				// writes those calls, and no source can.
+				case callee != nil && callee.Synthetic != "package initializer" && !strings.HasPrefix(callee.Name(), "init#"):
+					r.add(b, callee, at, "call", nil)
 					if name := r.names.id(callee); name == "(reflect.Value).Call" || name == "(reflect.Value).CallSlice" {
 						rec.Reflective++
-						if r.derived {
-							rec.Unresolved = append(rec.Unresolved, Unresolved{At: at, Reason: "reflective call"})
-						}
 					}
+				case callee != nil:
 				default:
-					if _, builtin := cc.Value.(*ssa.Builtin); builtin {
-						break
-					}
-					rec.Dynamic++
-					if !r.derived {
-						break
-					}
-					candidates := r.links.callees(cc.Signature())
-					once := map[string]bool{}
-					for _, c := range candidates {
-						r.add(b, c, at, "call", "funcvalue", once)
-					}
-					if len(candidates) == 0 {
-						rec.Unresolved = append(rec.Unresolved, Unresolved{At: at, Reason: "call through a function value with no known callee"})
+					if _, builtin := cc.Value.(*ssa.Builtin); !builtin {
+						rec.Dynamic++
 					}
 				}
 			}
@@ -450,19 +385,11 @@ func (r *recorder) compile(b *body) {
 				obj, _ := target.Object().(*types.Func)
 				switch {
 				case target.Parent() == fn:
-					r.add(b, target, r.p.at(target.Pos()), "ref", "static", nil)
+					r.add(b, target, r.p.at(target.Pos()), "ref", nil)
 				case obj == nil || len(written[obj.Origin()]) == 0:
-					r.add(b, target, "", "ref", "static", nil)
+					r.add(b, target, "", "ref", nil)
 				default:
 					named[obj.Origin()] = append(named[obj.Origin()], target)
-				}
-			}
-			// The position of a conversion is known only when the source
-			// spells the conversion out. found holds the methods a
-			// conversion carries only for the derived uses.
-			if mi, ok := instr.(*ssa.MakeInterface); ok {
-				for _, m := range r.found.converted[mi] {
-					r.add(b, m, r.p.at(mi.Pos()), "ref", "convert", nil)
 				}
 			}
 		}
@@ -471,23 +398,19 @@ func (r *recorder) compile(b *body) {
 		for _, pos := range written[obj] {
 			once := map[string]bool{}
 			for _, target := range targets {
-				r.add(b, target, r.p.at(pos), "ref", "static", once)
+				r.add(b, target, r.p.at(pos), "ref", once)
 			}
 		}
 	}
 }
 
 // add records in b a use of target that an instruction makes.
-func (r *recorder) add(b *body, target *ssa.Function, pos, kind, via string, once map[string]bool) {
-	r.use(b, target, pos, kind, via, once)
-	// found holds what a dependency is handed only for the derived uses.
-	for _, m := range r.found.handed[target] {
-		r.use(b, m, pos, "ref", "convert", once)
-	}
+func (r *recorder) add(b *body, target *ssa.Function, pos, kind string, once map[string]bool) {
+	r.use(b, target, pos, kind, once)
 	// The source names no function that the compiler makes to stand for a
 	// method: the value of a method, a method expression. Where it calls
 	// or references one, it names the method that function calls.
-	if via != "static" || home(target) != nil {
+	if home(target) != nil {
 		return
 	}
 	for _, blk := range target.Blocks {
@@ -498,7 +421,7 @@ func (r *recorder) add(b *body, target *ssa.Function, pos, kind, via string, onc
 			}
 			if cc := call.Common(); !cc.IsInvoke() {
 				if callee := cc.StaticCallee(); callee != nil {
-					r.use(b, callee, pos, kind, via, once)
+					r.use(b, callee, pos, kind, once)
 				}
 			} else if !b.writes("interface", nil) {
 				r.nameAbstract(b.rec, cc.Method, cc.Value.Type(), pos, kind, once)
@@ -510,77 +433,12 @@ func (r *recorder) add(b *body, target *ssa.Function, pos, kind, via string, onc
 // use records in b a use of target and, since a rule names a generic
 // function without type arguments, of the generic function of an
 // instance; unless the source writes it.
-func (r *recorder) use(b *body, target *ssa.Function, pos, kind, via string, once map[string]bool) {
+func (r *recorder) use(b *body, target *ssa.Function, pos, kind string, once map[string]bool) {
 	for _, target := range []*ssa.Function{target, target.Origin()} {
-		if target != nil && !b.writes(via, target) {
-			r.name(b.rec, target, pos, kind, via, once)
+		if target != nil && !b.writes("static", target) {
+			r.name(b.rec, target, pos, kind, "static", once)
 		}
 	}
-}
-
-// links tells what a call may run whose callee the type checker does not
-// know: of a call through an interface, the method of that name of every
-// type found that implements the interface; of a call through a function
-// value, every function found of the same signature whose value is taken
-// somewhere, since a value that is never taken cannot be the callee.
-type links struct {
-	// methodsByID holds the methods found by name. A generic method is
-	// none; its instances stand for it.
-	methodsByID     map[string][]*ssa.Function
-	implementations map[abstractMethod][]*ssa.Function
-	// taken holds the functions whose value is taken, by signature.
-	taken typeutil.Map
-}
-
-type abstractMethod struct {
-	iface *types.Interface
-	id    string
-}
-
-func newLinks(f *found) *links {
-	l := &links{methodsByID: map[string][]*ssa.Function{}, implementations: map[abstractMethod][]*ssa.Function{}}
-	for fn := range f.fns {
-		if obj, ok := fn.Object().(*types.Func); ok && fn.Signature.Recv() != nil && (fn.TypeParams().Len() == 0 || len(fn.TypeArgs()) > 0) {
-			l.methodsByID[obj.Id()] = append(l.methodsByID[obj.Id()], fn)
-		}
-	}
-	isTaken := map[*ssa.Function]bool{}
-	for fn := range f.fns {
-		for _, b := range fn.Blocks {
-			for _, instr := range b.Instrs {
-				for _, target := range referenced(instr) {
-					if !isTaken[target] {
-						isTaken[target] = true
-						group, _ := l.taken.At(target.Signature).([]*ssa.Function)
-						l.taken.Set(target.Signature, append(group, target))
-					}
-				}
-			}
-		}
-	}
-	return l
-}
-
-// implementing lists the methods that the interface call may run.
-func (l *links) implementing(call *ssa.CallCommon) []*ssa.Function {
-	key := abstractMethod{call.Value.Type().Underlying().(*types.Interface), call.Method.Id()}
-	out, ok := l.implementations[key]
-	if !ok {
-		for _, m := range l.methodsByID[key.id] {
-			if types.Implements(m.Signature.Recv().Type(), key.iface) {
-				out = append(out, m)
-			}
-		}
-		l.implementations[key] = out
-	}
-	return out
-}
-
-// callees lists the functions that a call through a function value of the
-// signature may run.
-func (l *links) callees(sig *types.Signature) []*ssa.Function {
-	candidates, _ := l.taken.At(sig).([]*ssa.Function)
-	return candidates
 }
 
 // A mention is one place where the source names a function: f, or lit,

@@ -20,32 +20,21 @@ import (
 	"unicode/utf8"
 )
 
-// The facts are of format 3; rules and baselines are still of format 1.
+// The facts are of format 4; rules and baselines are still of format 1.
 const (
 	format      = 1
-	factsFormat = 3
+	factsFormat = 4
 )
 
 // vias are the kinds of use the facts tell apart. The source writes two of
 // them: a call of, or a reference to, a function it names (static), and
 // the same of the method of an interface (interface). The front-end makes
-// the others: the methods an interface call may run (impl), the methods a
-// value carries into an interface (convert), the functions a call through a
-// function value may run (funcvalue), the package initializer (init), and
-// the instances of a generic function (instance).
-var vias = []string{"static", "interface", "impl", "convert", "funcvalue", "init", "instance"}
+// the third: the instances of a generic function (instance).
+var vias = []string{"static", "interface", "instance"}
 
 // written reports whether the source of the using function writes u.
 func written(u use) bool {
 	return u.Via == "static" || u.Via == "interface"
-}
-
-// derived reports whether u is one of the uses the front-end derives and
-// writes only when asked to: only forbid-reach follows them. The instances
-// of a generic function are not among them: forbid-static-reach follows
-// those.
-func derived(u use) bool {
-	return u.Via == "impl" || u.Via == "convert" || u.Via == "funcvalue" || u.Via == "init"
 }
 
 // Options selects the inputs of one run.
@@ -66,9 +55,6 @@ type facts struct {
 		// front-end's own terms; nothing here depends on it.
 		Build json.RawMessage `json:"build"`
 	} `json:"frontend"`
-	// DerivedUses says whether the facts hold the uses the front-end
-	// derives, and the calls it cannot link that only those would explain.
-	DerivedUses *bool `json:"derived_uses"`
 	// Packages are the packages whose function bodies the front-end
 	// analyzed; FunctionCount is how many records it meant to write.
 	Packages      []string   `json:"packages"`
@@ -136,11 +122,11 @@ type use struct {
 	Via    string `json:"via"`
 }
 
+// unresolved is a use at At of Target, a function of an analyzed package
+// that has no body.
 type unresolved struct {
 	At     string `json:"at"`
 	Reason string `json:"reason"`
-	// Target is the function without a body that a use at At names, if
-	// that is the reason.
 	Target string `json:"target"`
 }
 
@@ -162,7 +148,7 @@ type rulesFile struct {
 type rule struct {
 	ID   string `json:"id"`
 	Kind string `json:"kind"`
-	// Entry is where a forbid-reach or forbid-static-reach rule starts.
+	// Entry is where a forbid-static-reach rule starts.
 	Entry string `json:"entry"`
 	// Package or Function is the scope of a forbid-use rule: a package by
 	// its import path, with /... for the packages below it too, or one
@@ -177,7 +163,10 @@ type rule struct {
 type baseline struct {
 	Format     int             `json:"format"`
 	Violations []baselineEntry `json:"violations"`
-	Unresolved []baselineEntry `json:"unresolved"`
+	// Unresolved held the unresolved calls of the removed kind forbid-reach.
+	// A baseline written before it was removed has the field, empty unless
+	// it baselined such a rule.
+	Unresolved []json.RawMessage `json:"unresolved,omitempty"`
 }
 
 type baselineEntry struct {
@@ -243,7 +232,7 @@ func check(opts Options) (findings []finding, notes []string, err error) {
 		return nil, nil, err
 	}
 	ruleIDs := map[string]bool{}
-	var violations, unresolvedSites []site
+	var violations []site
 	for _, r := range rf.Rules {
 		if err := validateRule(r, ruleIDs); err != nil {
 			return nil, nil, err
@@ -268,17 +257,10 @@ func check(opts Options) (findings []finding, notes []string, err error) {
 			}
 			violations = append(violations, found...)
 			notes = append(notes, note)
-		case "forbid-reach":
-			found, unresolved, err := ix.forbidReach(r)
-			if err != nil {
-				return nil, nil, err
-			}
-			violations = append(violations, found...)
-			unresolvedSites = append(unresolvedSites, unresolved...)
 		}
 	}
 	violations, findings = except(violations, fc.Allows, ruleIDs, opts.Today)
-	ratcheted, err := compare(opts, base, baseExists, violations, unresolvedSites)
+	ratcheted, err := compare(opts, base, baseExists, violations)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -293,13 +275,21 @@ func check(opts Options) (findings []finding, notes []string, err error) {
 func loadInputs(opts Options) (fc *facts, rf *rulesFile, base *baseline, baseExists bool, err error) {
 	fc, rf, base = &facts{}, &rulesFile{}, &baseline{}
 	if err := load(opts.FactsPath, fc); err != nil {
+		// Facts of another format can hold fields that this factlint does
+		// not know; that they are of another format is what to say.
+		var head struct {
+			Format int `json:"format"`
+		}
+		if data, readErr := os.ReadFile(opts.FactsPath); readErr == nil && json.Unmarshal(data, &head) == nil && head.Format != factsFormat {
+			return nil, nil, nil, false, fmt.Errorf("unsupported format: facts %d (want %d); write the facts again with the front-end of this factlint", head.Format, factsFormat)
+		}
 		return nil, nil, nil, false, fmt.Errorf("facts: %w", err)
 	}
 	if err := load(opts.RulesPath, rf); err != nil {
 		return nil, nil, nil, false, fmt.Errorf("rules: %w", err)
 	}
 	if fc.Format != factsFormat || rf.Format != format {
-		return nil, nil, nil, false, fmt.Errorf("unsupported format: facts %d (want %d), rules %d (want %d)", fc.Format, factsFormat, rf.Format, format)
+		return nil, nil, nil, false, fmt.Errorf("unsupported format: facts %d (want %d), rules %d (want %d); write the facts again with the front-end of this factlint", fc.Format, factsFormat, rf.Format, format)
 	}
 	// A file without a rule checks nothing: it would pass like one whose
 	// rules all hold.
@@ -313,6 +303,8 @@ func loadInputs(opts Options) (fc *facts, rf *rulesFile, base *baseline, baseExi
 		return nil, nil, nil, false, fmt.Errorf("baseline: %w", err)
 	} else if base.Format != format {
 		return nil, nil, nil, false, fmt.Errorf("baseline: unsupported format %d", base.Format)
+	} else if len(base.Unresolved) > 0 {
+		return nil, nil, nil, false, errors.New("baseline: it counts unresolved calls, which only the rule kind forbid-reach found, and that kind was removed; delete the entries of \"unresolved\"")
 	}
 	return fc, rf, base, baseExists, nil
 }
@@ -326,9 +318,9 @@ type index struct {
 	known    map[string]bool
 	declared map[string]bool
 	// writes holds the names that the source of some function writes a use
-	// of; named, those that a use of the kinds the source writes names in
-	// any record, an instance included.
-	writes, named map[string]bool
+	// of. A use of the kinds the source writes in a body the compiler makes
+	// does not count: no source can be changed to write it there.
+	writes map[string]bool
 	// instanceOf holds, for an instance without a record, the generic
 	// function it stands for.
 	instanceOf map[string]string
@@ -349,12 +341,7 @@ func indexFacts(fc *facts) (*index, error) {
 	if len(fc.Functions) != *fc.FunctionCount {
 		return nil, fmt.Errorf("facts: %d function records, but the front-end counted %d", len(fc.Functions), *fc.FunctionCount)
 	}
-	// Facts that do not say whether they hold the derived uses would pass
-	// for facts in which no use leads anywhere else.
-	if fc.DerivedUses == nil {
-		return nil, errors.New("facts: derived_uses is missing")
-	}
-	ix := &index{facts: fc, byID: map[string]*function{}, known: map[string]bool{}, declared: map[string]bool{}, writes: map[string]bool{}, named: map[string]bool{}, instanceOf: map[string]string{}, aliases: map[string]string{}}
+	ix := &index{facts: fc, byID: map[string]*function{}, known: map[string]bool{}, declared: map[string]bool{}, writes: map[string]bool{}, instanceOf: map[string]string{}, aliases: map[string]string{}}
 	for i := range fc.Functions {
 		f := &fc.Functions[i]
 		if ix.byID[f.ID] != nil {
@@ -373,10 +360,10 @@ func indexFacts(fc *facts) (*index, error) {
 			if u.Kind != "call" && u.Kind != "ref" {
 				return nil, fmt.Errorf("facts: %s uses %q as a %q, which is neither a call nor a ref", f.ID, u.Target, u.Kind)
 			}
-			if derived(u) && !*fc.DerivedUses {
-				return nil, fmt.Errorf("facts: %s uses %q via %q, but the facts say they hold no derived uses", f.ID, u.Target, u.Via)
-			}
 			ix.known[u.Target] = true
+			if written(u) && f.Pkg != "" {
+				ix.writes[u.Target] = true
+			}
 		}
 	}
 	// A use whose target has no record ends a path. That is right for a
@@ -397,28 +384,11 @@ func indexFacts(fc *facts) (*index, error) {
 		ix.known[id] = true
 		ix.declared[id] = true
 	}
+	// An unresolved entry stands for a use of a function without a body:
+	// it names the function that a use of the same place names, and there
+	// are no more of them there than such uses.
 	for i := range fc.Functions {
 		f := &fc.Functions[i]
-		for _, u := range f.Uses {
-			if written(u) {
-				ix.writes[u.Target] = ix.writes[u.Target] || f.Pkg != ""
-				ix.named[u.Target] = true
-			}
-		}
-	}
-	// Facts that say they hold the derived uses and hold none would pass
-	// for facts in which no use leads anywhere else. Facts that say they
-	// hold none hold no unresolved call that only a derived use explains:
-	// each names the function without a body that a use of the same place
-	// names, and there are no more of them there than such uses.
-	if *fc.DerivedUses && len(fc.Functions) > 0 && !slices.ContainsFunc(fc.Functions, func(f function) bool { return slices.ContainsFunc(f.Uses, derived) }) {
-		return nil, errors.New("facts: derived_uses is true, but no record holds a derived use")
-	}
-	for i := range fc.Functions {
-		f := &fc.Functions[i]
-		if *fc.DerivedUses {
-			break
-		}
 		uses := map[[2]string]int{}
 		for _, u := range f.Uses {
 			uses[[2]string{u.Target, u.At}]++
@@ -426,7 +396,7 @@ func indexFacts(fc *facts) (*index, error) {
 		for _, n := range f.Unresolved {
 			at := [2]string{n.Target, n.At}
 			if uses[at]--; n.Target == "" || uses[at] < 0 {
-				return nil, fmt.Errorf("facts: %s is unresolved at %q (%s), which only facts with derived uses hold", f.ID, n.At, n.Reason)
+				return nil, fmt.Errorf("facts: %s is unresolved at %q (%s), and no use there names a function without a body for it", f.ID, n.At, n.Reason)
 			}
 		}
 	}
@@ -484,38 +454,37 @@ func validateRule(r rule, seen map[string]bool) error {
 		return fmt.Errorf("rule %q: duplicate id", r.ID)
 	}
 	seen[r.ID] = true
-	if !slices.Contains([]string{"forbid-use", "forbid-static-reach", "forbid-reach"}, r.Kind) {
+	if r.Kind == "forbid-reach" {
+		return fmt.Errorf("rule %q: unknown kind %q: it was removed, since it reached nearly every function of a large program; use forbid-static-reach, and forbid-use where a callback is registered", r.ID, r.Kind)
+	}
+	if r.Kind != "forbid-use" && r.Kind != "forbid-static-reach" {
 		return fmt.Errorf("rule %q: unknown kind %q", r.ID, r.Kind)
 	}
 	if r.Kind == "forbid-use" && (r.Target == "" || r.Entry != "" || (r.Package == "") == (r.Function == "")) {
 		return fmt.Errorf("rule %q: forbid-use takes a target and either a package or a function, and no entry", r.ID)
 	}
-	if r.Kind != "forbid-use" && (r.Target == "" || r.Entry == "" || r.Package != "" || r.Function != "") {
+	if r.Kind == "forbid-static-reach" && (r.Target == "" || r.Entry == "" || r.Package != "" || r.Function != "") {
 		return fmt.Errorf("rule %q: %s takes an entry and a target, and no package or function", r.ID, r.Kind)
 	}
 	return nil
 }
 
-// checkable refuses facts that cannot check a rule of r's kind. forbid-reach
-// is never evaluated on facts without the derived uses: it would pass
-// where only a derived use leads to the target.
+// checkable refuses facts that cannot check a rule: those whose uses the
+// type checker did not resolve.
 func (ix *index) checkable(r rule) error {
 	if fe := ix.facts.Frontend; fe.Precision != "typed" {
 		return fmt.Errorf("rule %q: %s needs typed facts, but the %s front-end reports %q", r.ID, r.Kind, fe.Language, fe.Precision)
 	}
-	if r.Kind == "forbid-reach" && !*ix.facts.DerivedUses {
-		return fmt.Errorf("rule %q: forbid-reach follows the uses the front-end derives, and these facts hold none; write them with factlint-go -derived", r.ID)
-	}
 	return nil
 }
 
-// checkTarget refuses a target that the facts do not hold, and one that a
-// rule of r's kind could never find.
+// notInFacts is the problem of a target that no source names and that is
+// not declared.
+const notInFacts = "is not in the facts as a function that the source names or that is declared; if it was renamed or removed, update the rule"
+
+// checkTarget refuses a target that the facts do not hold, and one that no
+// source could ever be changed to use, so that the rule could never fail.
 func (ix *index) checkTarget(r rule) error {
-	problem := "is not in the facts; if it was renamed or removed, update the rule"
-	if r.Kind != "forbid-reach" {
-		problem = "is not in the facts as a function that the source names or that is declared; if it was renamed or removed, update the rule"
-	}
 	if !ix.known[r.Target] {
 		// No use names a method through an interface that only has it
 		// from one it embeds.
@@ -524,45 +493,87 @@ func (ix *index) checkTarget(r rule) error {
 				return fmt.Errorf("rule %q: target %q is the method of an interface that has it from an interface it embeds; a use names the method where it is declared, so the rule could never fail; name %q", r.ID, r.Target, m.StandsFor)
 			}
 		}
+		return ix.missing(r.ID, "target", r.Target, notInFacts, ix.targets)
+	}
+	switch problem := ix.unusable(r.Target); problem {
+	case "":
+		return nil
+	case notInFacts:
 		return ix.missing(r.ID, "target", r.Target, problem, ix.targets)
+	default:
+		return fmt.Errorf("rule %q: target %q %s", r.ID, r.Target, problem)
 	}
-	// The kinds that keep to what the source writes can never find a use
-	// of a function that no source names: the compiler makes it, and
-	// the source names the declared function it stands for. An instance
-	// of a generic function of a dependency is made without a record.
-	made, standsFor := ix.instanceOf[r.Target] != "", ix.instanceOf[r.Target]
-	rec := ix.byID[r.Target]
-	if rec != nil {
-		made, standsFor = rec.Pkg == "", rec.StandsFor
+}
+
+// made reports whether id is a function the compiler makes, and which
+// declared function it stands for. An instance of a generic function of a
+// dependency is made without a record.
+func (ix *index) made(id string) (bool, string) {
+	if rec := ix.byID[id]; rec != nil {
+		return rec.Pkg == "", rec.StandsFor
 	}
-	if r.Kind != "forbid-reach" && made {
-		name := "the declared function it stands for"
-		if standsFor != "" {
-			name = strconv.Quote(standsFor) + ", which it stands for"
+	return ix.instanceOf[id] != "", ix.instanceOf[id]
+}
+
+// unusable says why no source can be written to use id, which the facts
+// hold, or returns "" when some source can: a rule on id could then fail.
+func (ix *index) unusable(id string) string {
+	rec := ix.byID[id]
+	// No source names a function the compiler makes; it names the
+	// declared function that one stands for.
+	if made, standsFor := ix.made(id); made {
+		problem := "is a function the compiler makes, which no source names, so the rule could never fail"
+		switch other, _ := ix.made(standsFor); {
+		case standsFor == "":
+			problem += "; name the declared function it stands for"
+		case !other && ix.unusable(standsFor) == "":
+			problem += "; name " + strconv.Quote(standsFor) + ", which it stands for"
+		default:
+			problem += "; it stands for " + strconv.Quote(standsFor) + ", which no source can name either"
 		}
-		return fmt.Errorf("rule %q: target %q is a function the compiler makes, which no source names, so the rule could never fail; name %s", r.ID, r.Target, name)
+		return problem
 	}
-	// Nor can they find a use of a function that only a use the front-end
-	// derives names, such as the initializer of a dependency: the facts
-	// hold it only with derived uses, and only forbid-reach follows those.
-	// They take a target that is declared, that a use of the kinds the
-	// source writes names, or that is the record of a body a source
-	// writes, and refuse any other as they do with facts without derived
-	// uses, where it is not.
-	if r.Kind != "forbid-reach" && !ix.declared[r.Target] && !ix.named[r.Target] && (rec == nil || rec.Pkg == "") {
-		return ix.missing(r.ID, "target", r.Target, problem, ix.targets)
-	}
-	// So can they never find a use that only those bodies write: the
-	// generic body writes another name at that place.
-	if r.Kind != "forbid-reach" && !ix.writes[r.Target] && len(ix.instanced(r.Target)) > 0 {
+	// Nor does a source write a name that only the bodies the compiler
+	// makes for the instances of a generic function use: the generic body
+	// writes another name at that place.
+	if !ix.writes[id] {
 		var names []string
-		for _, name := range ix.instanced(r.Target) {
-			names = append(names, strconv.Quote(name))
+		for _, name := range ix.instanced(id) {
+			if ix.writes[name] {
+				names = append(names, strconv.Quote(name))
+			}
 		}
-		slices.Sort(names)
-		return fmt.Errorf("rule %q: target %q is named only by the bodies the compiler makes for the instances of a generic function, which no source writes; name %s, which the generic function writes there", r.ID, r.Target, strings.Join(names, " or "))
+		if len(names) > 0 {
+			slices.Sort(names)
+			return "is named only by the bodies the compiler makes for the instances of a generic function, which no source writes; name " + strings.Join(names, " or ") + ", which the generic function writes there"
+		}
+		if len(ix.instanced(id)) > 0 {
+			return "is named only by the bodies the compiler makes for the instances of a generic function, which no source writes, so the rule could never fail"
+		}
 	}
-	return nil
+	// A method named _ is declared, but a selector cannot name it.
+	if strings.HasSuffix(id, ")._") {
+		return "is a method without a name, which no source can call or reference, so the rule could never fail; to forbid what it uses, name it as the scope of a forbid-use rule"
+	}
+	// A source can use what is declared and what some source names, and a
+	// function literal, which is named where it stands. It cannot name a
+	// package initializer, an init function, or a function without a name.
+	if !ix.declared[id] && !ix.writes[id] {
+		if rec == nil {
+			return notInFacts
+		}
+		if rec.Parent == "" {
+			switch name := strings.TrimPrefix(id, rec.Pkg+"."); {
+			case name == "init":
+				return "is the initializer of package " + strconv.Quote(rec.Pkg) + ", which no source can call or reference, so the rule could never fail; to forbid what the initializers of its variables use, name the package or this function as the scope of a forbid-use rule"
+			case strings.HasPrefix(name, "init#"):
+				return "is an init function, which no source can call or reference, so the rule could never fail; to forbid what it uses, name it as the scope of a forbid-use rule"
+			case name == "_":
+				return "is a function without a name, which no source can call or reference, so the rule could never fail; to forbid what such functions use, name it as the scope of a forbid-use rule"
+			}
+		}
+	}
+	return ""
 }
 
 // instanced says, for a name that no source writes, what the generic body
@@ -618,14 +629,11 @@ func (ix *index) missing(rule, what, id, problem string, among func(yield func(s
 	return fmt.Errorf("rule %q: %s %q %s", rule, what, id, problem)
 }
 
-// targets yields the names offered for a target: only those every kind of
-// rule takes, so no function the compiler makes, and no name that only the
-// bodies it makes write.
+// targets yields the names offered for a target: those a rule may name,
+// that some source could be written to use.
 func (ix *index) targets(yield func(string) bool) {
 	for id := range ix.known {
-		rec := ix.byID[id]
-		takes := rec != nil && rec.Pkg != "" || rec == nil && ix.instanceOf[id] == "" && (ix.writes[id] || ix.declared[id] && len(ix.instanced(id)) == 0)
-		if takes && !yield(id) {
+		if ix.unusable(id) == "" && !yield(id) {
 			return
 		}
 	}
@@ -688,77 +696,25 @@ func (ix *index) forbidUse(r rule) ([]site, error) {
 	return violations, nil
 }
 
-// forbidStaticReach follows from the entry only what the source writes and
-// the instances of a generic function, and counts the calls it stops at
-// instead of following a guess; the note says how many.
+// forbidStaticReach searches breadth first from the entry along every use,
+// all of which the source writes but the instances of a generic function,
+// and finds those of the target. It counts the calls it stops at instead
+// of following a guess; the note says how many.
 func (ix *index) forbidStaticReach(r rule) ([]site, string, error) {
-	searched, stopped, bodiless, reflective := 0, 0, 0, 0
-	follow := func(u use) bool { return written(u) || u.Via == "instance" }
-	violations, err := ix.reach(r, follow, func(f *function, _ []string) {
-		searched++
-		// The instances of a generic function make its calls, each with
-		// the type arguments that say what they run, and the search goes
-		// through all of them.
-		if slices.ContainsFunc(f.Uses, func(u use) bool { return u.Via == "instance" }) {
-			return
-		}
-		stopped += f.Dynamic
-		reflective += f.Reflective
-		// A use of a function without a body is counted where the search
-		// stops at it, not where only a derived use names the function, so
-		// that the note is the same with derived uses and without.
-		for _, u := range f.Unresolved {
-			if u.Target != "" && slices.ContainsFunc(f.Uses, func(o use) bool { return follow(o) && o.Target == u.Target && o.At == u.At }) {
-				bodiless++
-			}
-		}
-	})
-	if err != nil {
-		return nil, "", err
-	}
-	note := fmt.Sprintf("%s: searched %d function(s) from %s and did not follow %d call(s) through an interface or a function value, %d use(s) of a function without a Go body, and %d reflective call(s); what those run is not checked", r.ID, searched, r.Entry, stopped, bodiless, reflective)
-	return violations, note, nil
-}
-
-// forbidReach follows every use from the entry, and reports every call on
-// the way that it cannot tell the callee of, since the rule cannot be
-// proven past it.
-func (ix *index) forbidReach(r rule) (violations, unresolvedSites []site, err error) {
-	follow := func(use) bool { return true }
-	violations, err = ix.reach(r, follow, func(f *function, path []string) {
-		for _, u := range f.Unresolved {
-			unresolvedSites = append(unresolvedSites, site{r.ID, f.ID, "", u.At,
-				fmt.Sprintf("%s: %s: cannot tell what is called here (%s), so the rule cannot be proven [%s]", where(u.At, f), r.ID, u.Reason, strings.Join(path, " -> "))})
-		}
-	})
-	if err != nil {
-		return nil, nil, err
-	}
-	return violations, unresolvedSites, nil
-}
-
-// reach searches breadth first from the rule's entry along the uses that
-// follow takes, and finds those of the target. It calls visit with each
-// function it reaches and the path to it, after its uses.
-func (ix *index) reach(r rule, follow func(use) bool, visit func(f *function, path []string)) ([]site, error) {
 	if ix.byID[r.Entry] == nil {
-		return nil, ix.missing(r.ID, "entry", r.Entry, "is not in the facts; if it was renamed or removed, update the rule", ix.records)
+		return nil, "", ix.missing(r.ID, "entry", r.Entry, "is not in the facts; if it was renamed or removed, update the rule", ix.records)
 	}
 	var violations []site
+	searched, stopped, bodiless, reflective := 0, 0, 0, 0
 	parent := map[string]string{r.Entry: ""}
-	queue := []string{r.Entry}
-	for len(queue) > 0 {
+	for queue := []string{r.Entry}; len(queue) > 0; queue = queue[1:] {
 		id := queue[0]
-		queue = queue[1:]
 		f := ix.byID[id]
 		var path []string
 		for p := id; p != ""; p = parent[p] {
 			path = append([]string{p}, path...)
 		}
 		for _, u := range f.Uses {
-			if !follow(u) {
-				continue
-			}
 			if u.Target == r.Target {
 				violations = append(violations, site{r.ID, id, u.Target, u.At,
 					fmt.Sprintf("%s: %s: %s [%s -> %s]", where(u.At, f), r.ID, r.Message, strings.Join(path, " -> "), u.Target)})
@@ -768,9 +724,21 @@ func (ix *index) reach(r rule, follow func(use) bool, visit func(f *function, pa
 				queue = append(queue, u.Target)
 			}
 		}
-		visit(f, path)
+		searched++
+		// The instances of a generic function make its calls, each with
+		// the type arguments that say what they run, and the search goes
+		// through all of them.
+		if slices.ContainsFunc(f.Uses, func(u use) bool { return u.Via == "instance" }) {
+			continue
+		}
+		stopped += f.Dynamic
+		reflective += f.Reflective
+		// Each unresolved entry stands for a use of a function without a
+		// body, which the search stops at.
+		bodiless += len(f.Unresolved)
 	}
-	return violations, nil
+	note := fmt.Sprintf("%s: searched %d function(s) from %s and did not follow %d call(s) through an interface or a function value, %d use(s) of a function without a Go body, and %d reflective call(s); what those run is not checked", r.ID, searched, r.Entry, stopped, bodiless, reflective)
+	return violations, note, nil
 }
 
 // except matches violations with the exceptions. An exception excuses as
@@ -821,14 +789,13 @@ func except(violations []site, allows []allow, ruleIDs map[string]bool, today ti
 	return kept, findings
 }
 
-// compare compares the violations and unresolved calls with the baseline,
-// and with -write-baseline writes the baseline anew: it records everything
-// when it creates the file and locks in improvements when it updates one.
-// Growth past an existing baseline is never written, so it stays a finding.
-func compare(opts Options, base *baseline, baseExists bool, violations, unresolvedSites []site) ([]finding, error) {
-	next := baseline{Format: format, Violations: []baselineEntry{}, Unresolved: []baselineEntry{}}
-	ratcheted := ratchet("violation", violations, base.Violations, baseExists, &next.Violations)
-	ratcheted = append(ratcheted, ratchet("unresolved call", unresolvedSites, base.Unresolved, baseExists, &next.Unresolved)...)
+// compare compares the violations with the baseline, and with
+// -write-baseline writes the baseline anew: it records everything when it
+// creates the file and locks in improvements when it updates one. Growth
+// past an existing baseline is never written, so it stays a finding.
+func compare(opts Options, base *baseline, baseExists bool, violations []site) ([]finding, error) {
+	next := baseline{Format: format, Violations: []baselineEntry{}}
+	ratcheted := ratchet(violations, base.Violations, baseExists, &next.Violations)
 	if !opts.WriteBaseline {
 		return ratcheted, nil
 	}
@@ -852,7 +819,7 @@ func compare(opts Options, base *baseline, baseExists bool, violations, unresolv
 // are findings; counts below it are findings too, so the baseline can only
 // shrink. next receives the baseline a write would store: never more than the
 // old one when it exists.
-func ratchet(what string, sites []site, old []baselineEntry, oldExists bool, next *[]baselineEntry) []finding {
+func ratchet(sites []site, old []baselineEntry, oldExists bool, next *[]baselineEntry) []finding {
 	key := func(rule, in, target string) string { return rule + "\x00" + in + "\x00" + target }
 	current := map[string][]site{}
 	var order []string
@@ -870,7 +837,7 @@ func ratchet(what string, sites []site, old []baselineEntry, oldExists bool, nex
 		k := key(e.Rule, e.In, e.Target)
 		allowed[k] = e.Count
 		if n := len(current[k]); n < e.Count {
-			findings = append(findings, finding{belowBaseline, fmt.Sprintf("%s in %s: baseline is stale: %d %s(s) recorded, %d remain; run with -write-baseline to lock in the improvement", e.Rule, e.In, e.Count, what, n)})
+			findings = append(findings, finding{belowBaseline, fmt.Sprintf("%s in %s: baseline is stale: %d violation(s) recorded, %d remain; run with -write-baseline to lock in the improvement", e.Rule, e.In, e.Count, n)})
 		}
 	}
 	for _, k := range order {
