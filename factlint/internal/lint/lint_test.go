@@ -15,7 +15,7 @@ const rules = `{"format":1,"rules":[{"id":"worker-no-body-capture","kind":"forbi
  "message":"the worker must not capture request bodies; drop the middleware","evidence":"8ea334a"}]}`
 
 func factsJSON(precision, uses, unresolved, allows string) string {
-	return `{"format":4,"frontend":{"language":"go","precision":"` + precision + `","build":{"goos":"linux","goarch":"amd64","tags":[]}},
+	return `{"format":5,"frontend":{"language":"go","precision":"` + precision + `","build":{"goos":"linux","goarch":"amd64","tags":[]}},
  "packages":["app/api","app/mw","app/worker"],"function_count":4,"functions":[
  {"id":"app/worker.NewServer","pkg":"app/worker","at":"worker/server.go:10:6","uses":[{"target":"app/worker.setup","at":"worker/server.go:12:9","kind":"call","via":"static"}],"unresolved":[]},
  {"id":"app/worker.setup","pkg":"app/worker","at":"worker/server.go:30:6","uses":[` + uses + `],"unresolved":[` + unresolved + `]},
@@ -99,7 +99,7 @@ func TestRun(t *testing.T) {
 			facts: factsJSON("typed", "", "", ""), rules: strings.Replace(rules, "app/mw.CaptureBody", "app/mw.Capture", 1),
 			wantCode: 2, wantErr: `target "app/mw.Capture" is not in the facts`},
 		{name: "unknown field in facts is an error",
-			facts:    strings.Replace(factsJSON("typed", "", "", ""), `"format":4`, `"format":4,"extra":true`, 1),
+			facts:    strings.Replace(factsJSON("typed", "", "", ""), `"format":5`, `"format":5,"extra":true`, 1),
 			wantCode: 2, wantErr: "unknown field"},
 		{name: "missing facts file is an error",
 			wantCode: 2, wantErr: "facts:"},
@@ -425,7 +425,7 @@ func useVia(target, at, kind, via string) string {
 // declares os.Getenv.
 func factsOf(records ...string) string {
 	records = append(records, record("app/mw.init", "app/mw", 0))
-	return `{"format":4,"frontend":{"language":"go","precision":"typed","build":{}},
+	return `{"format":5,"frontend":{"language":"go","precision":"typed","build":{}},
  "packages":["app/api","app/mw","app/worker","app/worker/jobs"],"function_count":` + strconv.Itoa(len(records)) + `,"functions":[
  ` + strings.Join(records, ",\n ") + `],
  "unrecorded":[{"id":"(app/mw.Capturer).Capture","pkg":""},` + sprintf + `],"declared":["os.Getenv"],"allows":[]}`
@@ -735,11 +735,12 @@ func TestRunRefusesFactsItCannotRead(t *testing.T) {
 		record(capture, "app/mw", 0),
 	)
 	for _, tt := range []struct{ name, facts, rules, wantErr string }{
-		{"facts of format 2", strings.Replace(facts, `"format":4`, `"format":2`, 1), ruleOf("forbid-use", inWorker), "unsupported format: facts 2 (want 4), rules 1 (want 1)"},
-		{"facts of format 3", strings.Replace(facts, `"format":4`, `"format":3,"derived_uses":false`, 1), ruleOf("forbid-use", inWorker),
-			"unsupported format: facts 3 (want 4); write the facts again with the front-end of this factlint"},
-		{"facts that say whether they hold derived uses", strings.Replace(facts, `"format":4`, `"format":4,"derived_uses":false`, 1), ruleOf("forbid-use", inWorker), `unknown field "derived_uses"`},
-		{"rules of format 2", facts, strings.Replace(ruleOf("forbid-use", inWorker), `"format":1`, `"format":2`, 1), "unsupported format: facts 4 (want 4), rules 2 (want 1)"},
+		{"facts of format 2", strings.Replace(facts, `"format":5`, `"format":2`, 1), ruleOf("forbid-use", inWorker), "unsupported format: facts 2 (want 5), rules 1 (want 1)"},
+		{"facts of format 3", strings.Replace(facts, `"format":5`, `"format":3,"derived_uses":false`, 1), ruleOf("forbid-use", inWorker),
+			"unsupported format: facts 3 (want 5); write the facts again with the front-end of this factlint"},
+		{"facts of format 4", strings.Replace(facts, `"format":5`, `"format":4`, 1), ruleOf("forbid-use", inWorker), "unsupported format: facts 4 (want 5), rules 1 (want 1)"},
+		{"facts that say whether they hold derived uses", strings.Replace(facts, `"format":5`, `"format":5,"derived_uses":false`, 1), ruleOf("forbid-use", inWorker), `unknown field "derived_uses"`},
+		{"rules of format 2", facts, strings.Replace(ruleOf("forbid-use", inWorker), `"format":1`, `"format":2`, 1), "unsupported format: facts 5 (want 5), rules 2 (want 1)"},
 		{"an unknown kind of use", strings.Replace(facts, `"via":"static"`, `"via":"direct"`, 1), ruleOf("forbid-use", inWorker),
 			`facts: app/worker.NewServer uses "app/mw.CaptureBody" via "direct", which is no kind of use factlint knows`},
 		{"a use that does not say its kind", strings.Replace(facts, `"via":"static"`, `"via":""`, 1), ruleOf("forbid-static-reach", fromEntry), `via "", which is no kind of use factlint knows`},
@@ -967,5 +968,62 @@ func TestRunRefusesATargetNoSourceCanUse(t *testing.T) {
 	const want = `factlint: rule "no-capture": target "app/worker.ini" is not in the facts as a function that the source names or that is declared; if it was renamed or removed, update the rule; the names most like it in the facts: "(app/worker.T).init", "app/worker.init#1$1"` + "\n"
 	if code, _, errOut, _ := run(t, facts, ruleOf("forbid-use", `"package":"app/worker","target":"app/worker.ini"`), "", false); code != 2 || errOut != want {
 		t.Errorf("a name like an initializer: exit code = %d, want 2\nstderr: %s\nwant:   %s", code, errOut, want)
+	}
+}
+
+// A state's findings take exceptions and the baseline as a rule's do, and a
+// state file that cannot be checked as written is an error.
+func TestRunChecksStates(t *testing.T) {
+	const write = `{"field":"app/worker.Job.Status","function":"app/worker.setup","at":"worker/server.go:40:2","value":"app/worker.Done"}`
+	facts := func(writes, allows string) string {
+		return strings.Replace(factsOf(record("app/worker.setup", "app/worker", 0), record(capture, "app/mw", 0)), `"allows":[]}`,
+			`"allows":[`+allows+`],"types":[{"id":"app/worker.Status","constants":["app/worker.Done","app/worker.Init"],"fields":["app/worker.Job.Status"]}],"writes":[`+writes+`]}`, 1)
+	}
+	states := func(writers string) string {
+		return `{"format":1,"states":[{"id":"job-status","type":"app/worker.Status","writers":{` + writers + `}}]}`
+	}
+	const finding = "worker/server.go:40:2: job-status: app/worker.setup may not write app/worker.Done [app/worker.setup -> app/worker.Job.Status]"
+	for _, tt := range []struct {
+		name, facts, rules, states, baseline string
+		wantCode                             int
+		want                                 string
+	}{
+		{"an allowed constant", facts(write, ""), "", states(`"app/worker.setup":["app/worker.Done"]`), "", 0, ""},
+		{"a constant not in the row", facts(write, ""), "", states(`"app/worker.setup":["app/worker.Init"]`), "", 1, finding},
+		{"an exception excuses it", facts(write, `{"at":"worker/server.go:39:2","covers":"worker/server.go:40","rule":"job-status","until":"2027-01-31","by":"reviewer","reason":"migration"}`),
+			"", states(`"app/worker.setup":["app/worker.Init"]`), "", 0, ""},
+		{"the baseline holds it", facts(write, ""), "", states(`"app/worker.setup":["app/worker.Init"]`),
+			`{"format":1,"violations":[{"rule":"job-status","in":"app/worker.setup","target":"app/worker.Job.Status","count":1}]}`, 0, ""},
+		{"a rules file beside it is checked too", facts(write, ""), ruleOf("forbid-use", inWorker), states(`"app/worker.setup":["app/worker.Done"]`), "", 0, ""},
+		{"a row that is neither constants nor any", facts(write, ""), "", states(`"app/worker.setup":"all"`), "", 2, `writer "app/worker.setup" takes a list of constants or "any"`},
+		{"a state with the id of a rule", facts(write, ""), strings.Replace(ruleOf("forbid-use", inWorker), "no-capture", "job-status", 1), states(`"app/worker.setup":"any"`), "", 2, `state "job-status": duplicate id`},
+		{"a state file that holds no state", facts(write, ""), "", `{"format":1,"states":[]}`, "", 2, "states: the file holds no state"},
+		{"a write in a function that has no record", facts(strings.Replace(write, "app/worker.setup", "app/worker.gone", 1), ""), "", states(`"app/worker.setup":"any"`), "", 2, `is in "app/worker.gone", which has no record`},
+		{"a write that says no value", facts(strings.Replace(write, `,"value":"app/worker.Done"`, "", 1), ""), "", states(`"app/worker.setup":"any"`), "", 2, "does not say exactly one of its value and why that is not known"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			opts := Options{FactsPath: filepath.Join(dir, "facts.json"), RulesPath: filepath.Join(dir, "rules.json"), StatesPath: filepath.Join(dir, "states.json"),
+				BaselinePath: filepath.Join(dir, "baseline.json"), Today: time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)}
+			if tt.rules == "" {
+				opts.RulesPath = ""
+			}
+			for path, body := range map[string]string{opts.FactsPath: tt.facts, opts.RulesPath: tt.rules, opts.StatesPath: tt.states, opts.BaselinePath: tt.baseline} {
+				if body != "" {
+					if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			var stdout, stderr bytes.Buffer
+			code := Run(opts, &stdout, &stderr)
+			if code != tt.wantCode || !strings.Contains(stdout.String()+stderr.String(), tt.want) {
+				t.Errorf("exit code %d, stdout %q, stderr %q; want %d and %q", code, stdout.String(), stderr.String(), tt.wantCode, tt.want)
+			}
+		})
+	}
+	// Without a state file, the rules file is still required.
+	if code, _, errOut, _ := run(t, facts(write, ""), "", "", false); code != 2 || !strings.Contains(errOut, "rules:") {
+		t.Errorf("no rules and no states: exit code %d, stderr %q; want 2 and a rules error", code, errOut)
 	}
 }

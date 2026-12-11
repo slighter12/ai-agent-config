@@ -14,6 +14,7 @@ package extract
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"go/token"
@@ -30,7 +31,7 @@ import (
 	"golang.org/x/tools/go/ssa/ssautil"
 )
 
-// Facts is the factlint facts document, format 4.
+// Facts is the factlint facts document, format 5.
 type Facts struct {
 	Format   int      `json:"format"`
 	Frontend Frontend `json:"frontend"`
@@ -61,6 +62,11 @@ type Facts struct {
 	// package that is not analyzed, only exported names are listed.
 	Aliases []Alias `json:"aliases"`
 	Allows  []Allow `json:"allows"`
+	// Types lists the types that the analyzed packages declare and give
+	// constants, and Writes every place where the source of a body gives a
+	// field of one a value.
+	Types  []ValueType `json:"types"`
+	Writes []Write     `json:"writes"`
 }
 
 // Alias is a method named through another name of its type. StandsFor is
@@ -193,16 +199,20 @@ func Run(dir string, tags, patterns []string) (*Facts, error) {
 	if err != nil {
 		return nil, err
 	}
-	recs, err := record(p, found, names)
+	valued, values := valueTypes(p, names.spell)
+	recs, err := record(p, found, names, values)
 	if err != nil {
 		return nil, err
 	}
-	facts := &Facts{Format: 4, Frontend: Frontend{Language: "go", Precision: "typed", Build: p.build}, Packages: []string{}, Functions: []Function{}, Unrecorded: []Unrecorded{}, Declared: []string{}, Embedded: []Embedded{}, Aliases: []Alias{}, Allows: []Allow{}}
+	facts := &Facts{Format: 5, Types: valued, Writes: append([]Write{}, recs.writes...), Frontend: Frontend{Language: "go", Precision: "typed", Build: p.build}, Packages: []string{}, Functions: []Function{}, Unrecorded: []Unrecorded{}, Declared: []string{}, Embedded: []Embedded{}, Aliases: []Alias{}, Allows: []Allow{}}
 	for _, pkg := range p.analyzed {
 		facts.Packages = append(facts.Packages, pkg.PkgPath)
 	}
 	sort.Strings(facts.Packages)
 	facts.Functions, facts.Unrecorded = recs.list()
+	slices.SortFunc(facts.Writes, func(a, b Write) int {
+		return cmp.Or(strings.Compare(a.At, b.At), strings.Compare(a.Field, b.Field), strings.Compare(a.Function, b.Function))
+	})
 	facts.FunctionCount = len(facts.Functions)
 	facts.Declared, facts.Embedded, facts.Aliases = declarations(p, names.spell)
 	// A name that could not be written is found out before any facts are.

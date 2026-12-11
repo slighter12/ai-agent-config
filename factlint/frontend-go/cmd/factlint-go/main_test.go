@@ -458,3 +458,94 @@ func factlintOn(t *testing.T, frontend, factlint, fixture string, fields map[str
 	}
 	return run(t, factlint, "-facts", filepath.Join(dir, "facts.json"), "-rules", filepath.Join(dir, "rules.json"), "-baseline", filepath.Join(dir, "baseline.json"))
 }
+
+// factlint checks the writes in the facts the command writes against a
+// state file: which function may write which constants of a type.
+func TestFactlintChecksTheWritesOfAState(t *testing.T) {
+	frontend := build(t, ".", ".")
+	factlint := build(t, "../../..", "./cmd/factlint")
+	facts, stderr, code := run(t, frontend, "-dir", testdata+"cases", "./states")
+	if code != 0 {
+		t.Fatalf("factlint-go: exit code %d, stderr %q", code, stderr)
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "facts.json"), []byte(facts), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	const pkg, at = "cases/states.", "states/states.go:"
+	// writers returns the table that allows what the package writes, with
+	// the rows given changed: a nil row is left out.
+	writers := func(change map[string]any) map[string]any {
+		rows := map[string]any{
+			pkg + "Assign": []string{pkg + "Ready"}, pkg + "Literal": []string{pkg + "Init"},
+			pkg + "Positional": []string{pkg + "Ready"}, pkg + "Literals": "any",
+			pkg + "Closure": []string{pkg + "Done"}, pkg + "Unknown": "any",
+			pkg + "Copied": []string{pkg + "Init"}, pkg + "init": []string{pkg + "Init"},
+		}
+		for fn, row := range change {
+			if rows[fn] = row; row == nil {
+				delete(rows, fn)
+			}
+		}
+		return rows
+	}
+	for _, tt := range []struct {
+		name      string
+		state     map[string]any
+		wantCode  int
+		wantOut   string
+		wantError string
+	}{
+		{"every write allowed", map[string]any{"writers": writers(nil)}, 0, "", ""},
+		{"a function with no row", map[string]any{"writers": writers(map[string]any{pkg + "Assign": nil})}, 1,
+			at + "25:25: state: cases/states.Assign is no writer of cases/states.Status; add it to the state's writers or move the write [cases/states.Assign -> cases/states.Order.Status]\n", ""},
+		{"a function literal has the row of the function around it", map[string]any{"writers": writers(map[string]any{pkg + "Closure": []string{pkg + "Ready"}})}, 1,
+			at + "38:11: state: cases/states.Closure may not write cases/states.Done [cases/states.Closure$1 -> cases/states.Order.Status]\n", ""},
+		{"a value that is not known needs any", map[string]any{"writers": writers(map[string]any{pkg + "Unknown": []string{pkg + "Init"}})}, 1,
+			at + "42:2: state: cases/states.Unknown writes a value that is not known (a variable); write a constant, or list the writer as \"any\" if it only passes a value on [cases/states.Unknown -> cases/states.Order.Status]\n" +
+				at + "43:2: state: cases/states.Unknown writes a value that is not known (an operator or a call with several results); write a constant, or list the writer as \"any\" if it only passes a value on [cases/states.Unknown -> cases/states.Order.Status]\n" +
+				at + "44:2: state: cases/states.Unknown writes a value that is not known (the value of another field); write a constant, or list the writer as \"any\" if it only passes a value on [cases/states.Unknown -> cases/states.Order.Status]\n" +
+				at + "45:2: state: cases/states.Unknown writes a value that is not known (a pointer to a variable); write a constant, or list the writer as \"any\" if it only passes a value on [cases/states.Unknown -> cases/states.Request.Status]\n", ""},
+		{"writes in a generated directory are not checked", map[string]any{"writers": map[string]any{}, "generated": []string{"states"}}, 0, "", ""},
+		{"a writer the facts do not hold", map[string]any{"writers": writers(map[string]any{pkg + "Asign": "any"})}, 2, "",
+			`factlint: state "state": writer "cases/states.Asign" is not in the facts as a function; if it was renamed or removed, update the state; the names most like it in the facts: "cases/states.Assign"`},
+		{"a constant of no row's type", map[string]any{"writers": writers(map[string]any{pkg + "Assign": []string{pkg + "Redy"}})}, 2, "",
+			`factlint: state "state": constant "cases/states.Redy" is not in the facts as a constant of cases/states.Status`},
+		{"only the fields the state names", map[string]any{"fields": []string{pkg + "Request.Status"}, "writers": map[string]any{pkg + "Unknown": "any"}}, 0, "", ""},
+		{"a field the facts do not hold", map[string]any{"fields": []string{pkg + "Order.State"}, "writers": writers(nil)}, 2, "",
+			`factlint: state "state": field "cases/states.Order.State" is not in the facts as a field of cases/states.Status; if it was renamed or removed, update the state; the names most like it in the facts: "cases/states.Order.Status"`},
+		{"a field of another type", map[string]any{"fields": []string{pkg + "Job.Kind"}, "writers": writers(nil)}, 2, "",
+			`factlint: state "state": field "cases/states.Job.Kind" holds a cases/states.Kind, not a cases/states.Status`},
+		{"a type that no field holds", map[string]any{"type": pkg + "Level", "writers": map[string]any{}}, 2, "",
+			`factlint: state "state": no field of cases/states.Level is in the facts, so the state could never fail`},
+		{"a type the facts do not hold", map[string]any{"type": pkg + "State", "writers": writers(nil)}, 2, "",
+			`factlint: state "state": type "cases/states.State" is not in the facts as a type with constants; if it was renamed or removed, update the state; the names most like it in the facts: "cases/states.Status"`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			state := map[string]any{"id": "state", "type": pkg + "Status", "evidence": "none: a test"}
+			for field, value := range tt.state {
+				state[field] = value
+			}
+			doc, err := json.Marshal(map[string]any{"format": 1, "states": []any{state}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			states := filepath.Join(t.TempDir(), "states.json")
+			if err := os.WriteFile(states, doc, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			// No rules file: a state file is enough when -rules is not
+			// given, and the default rules file does not exist here.
+			stdout, stderr, code := run(t, factlint, "-facts", filepath.Join(dir, "facts.json"), "-states", states, "-baseline", filepath.Join(dir, "baseline.json"))
+			if code != tt.wantCode || stdout != tt.wantOut || !strings.Contains(stderr, tt.wantError) {
+				t.Errorf("exit code %d, stdout:\n%s\nstderr: %s\nwant %d, stdout:\n%s\nstderr with %q", code, stdout, stderr, tt.wantCode, tt.wantOut, tt.wantError)
+			}
+			// A rules file that -rules names must exist, with a state file
+			// too: a misspelt path must not drop the rules.
+			_, stderr, code = run(t, factlint, "-facts", filepath.Join(dir, "facts.json"), "-states", states, "-rules", filepath.Join(dir, "rules.json"), "-baseline", filepath.Join(dir, "baseline.json"))
+			if code != 2 || !strings.Contains(stderr, "factlint: rules: ") {
+				t.Errorf("a missing rules file given with -rules: exit code %d, stderr %q; want 2 and a rules error", code, stderr)
+			}
+		})
+	}
+}

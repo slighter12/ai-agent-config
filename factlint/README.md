@@ -8,6 +8,7 @@ front-end or the rule, never the facts.
 ```sh
 go -C factlint/frontend-go run ./cmd/factlint-go -dir /path/to/module ./cmd/... > facts.json
 go -C factlint run ./cmd/factlint -facts facts.json -rules factlint.rules.json -baseline factlint.baseline.json
+go -C factlint run ./cmd/factlint -facts facts.json -states factlint.states.json
 ```
 
 From another module, run both commands at a pinned commit, without a
@@ -41,10 +42,11 @@ standard output, one per line; errors and notes go to standard error.
 |---|---|---|
 | facts | front-end | no |
 | `factlint.rules.json` | a person | yes |
+| `factlint.states.json` | a person | yes |
 | `factlint.baseline.json` | `factlint -write-baseline` | yes |
 | `//factlint:allow` comments | a person | yes |
 
-### Facts (format 4)
+### Facts (format 5)
 
 One record per function body. `uses` lists every function the body calls
 (`kind: call`) or takes the value of (`kind: ref`). `via` says which kind of
@@ -60,7 +62,7 @@ The first two are what the type checker knows for certain. The third is
 the front-end's: it links a generic function to the bodies the compiler
 builds of it. The facts hold no use that the front-end guesses, such as the
 methods an interface call may run; see "Reach through interface calls
-and function values" below. Facts of format 3 and earlier are an error (exit
+and function values" below. Facts of format 4 and earlier are an error (exit
 2) that says to write them again with this front-end.
 
 The written uses of a body that a package's source writes are read from the
@@ -129,6 +131,21 @@ packages declare at package level, for the type and for its pointer; of a
 package that is not analyzed only the exported aliases and methods, and no
 generic alias. `factlint` uses the list only to say which name a rule
 should have written.
+
+`types` lists every type that the analyzed packages declare by name and give
+constants of that type (`id`, `constants`), with the fields that hold one,
+directly or through pointers (`fields`): the fields of the structs the
+analyzed packages declare by name, `pkg.T.F`, written through the type
+whose declaration writes the struct. `writes` lists every place where the
+source of a body gives such a field a value: an assignment (`=`, an
+operator such as `+=`, `++`, also `*x.F = v` through a pointer field) and
+a field of a struct literal, named or positional. Each has the `field`, the
+`function` whose record holds it, `at`, and either `value`, the id of the
+constant written, or `unknown`, a short reason. A value is a constant when
+the source names one, also through a conversion, or writes a literal that
+exactly one constant of the field's type has. Writing `nil` to a pointer
+field is no write. The front-end decides all of this without a state file,
+so the facts are the same whatever is checked against them.
 
 **How an id writes a type.**
 
@@ -468,6 +485,65 @@ everything, so its findings are mostly paths that never run. In Caddy
 of the main module's 2,101 functions and methods with a body, of which 26
 run, while `forbid-static-reach` reaches 100, the 26 among them.
 
+### States
+
+A state file names a type whose values only some functions may write:
+
+```json
+{
+  "format": 1,
+  "states": [
+    {
+      "id": "job-status",
+      "type": "app/internal/enum.JobStatus",
+      "fields": ["app/internal/model.Job.Status", "app/internal/repository.UpdateJobRequest.Status"],
+      "generated": ["internal/repository/gen"],
+      "writers": {
+        "(*app/internal/service.puller).pull": ["app/internal/enum.JobStatusInit", "app/internal/enum.JobStatusReady"],
+        "(*app/internal/model.Job).Copy": "any"
+      },
+      "evidence": "41e151f (fails on its parent)"
+    }
+  ]
+}
+```
+
+`writers` maps the id of a function to the constants it may write, or to
+`"any"` for a function that only passes a value on, such as one that copies
+an exchange's response. A function written inside another, such as a
+function literal, has the row of the nearest function around it that has
+one, unless it has its own. Every write of a field of `type` (see `types`
+and `writes` above) is checked, or, with `fields`, of the fields it lists,
+each a field of `type`, such as the persisted ones and the requests that
+update them, leaving out the structs an exchange answers with and query
+filters; except those in a file under a directory of
+`generated`, which is relative to the module. A write is a finding when its
+function has no row, when its constant is not in the row, or when its value
+is not known and the row does not say `"any"`:
+
+```
+internal/service/puller.go:238:4: job-status: (*app/internal/service.puller).pull may not write app/internal/enum.JobStatusSuccess [(*app/internal/service.puller).pull$1 -> app/internal/model.Job.Status]
+```
+
+The `id` of a state is the rule of its findings: an exception names it, and
+the baseline counts its findings by function and field. A state whose
+`type`, a writer, or a constant of a row is not in the facts is an error
+(exit 2) that quotes the names most like it, as is a row that is neither a
+list nor `"any"`. So is a field of `fields` that the facts do not hold or
+that holds another type, and a state with no field to watch, which could
+never fail. A row whose function no longer writes the field is not a
+finding. With `-states`, the default rules file may be missing; a rules
+file that `-rules` names must exist.
+
+Only what the program is sure is a write of the field is checked. What it
+cannot read is out of scope and needs no handling: a write through raw SQL,
+an update by column names or a map, a load from a database, unmarshalling,
+reflection, a query filter that the source does not write as a struct
+literal, and logging are not reported, counted, or listed anywhere. A read
+or a comparison of the field is no write. A state file therefore does not
+say that no other code changes the value; it says which writes the source
+makes, and that each is allowed.
+
 ### Baseline
 
 Existing findings recorded as counts per rule and function. A count above the
@@ -586,6 +662,10 @@ is a finding.
   hand are out of scope: the facts are a program's output, generated anew
   for each run and never committed.
 - Each input file is one JSON value; anything after it is an error.
+- A state file that holds no state, a state without `id` or `type`, one
+  with the `id` of a rule or of another state, and facts with a write in a
+  function that has no record, or that says both or neither of `value` and
+  `unknown`, are errors.
 
 ## Known limits
 
@@ -635,3 +715,24 @@ is a finding.
   wrapper) has what the compiler built: no uses in code that cannot run.
 - `-write-baseline` on a deleted baseline records everything again; the
   deletion is visible in review but not blocked.
+- States see only the fields of a type declared with constants in the
+  analyzed packages: a field of a struct without a name, of a type declared
+  inside a function or of a generic type, a field of another type that
+  mirrors the state (a string copy), and an element of a slice or map are
+  not watched. A state names no extra fields.
+- A value is known only when the source names a constant or writes a
+  literal: a local variable that holds a constant (`s := Done; x.F = &s`),
+  a lookup in a map of constants, and the result of a function that returns
+  constants are not known, and their function needs `"any"`. On two Go
+  services, with `fields` limited to the persisted fields and update
+  requests, 4 of 9 and 6 of 9 writers needed `"any"`, most of them code
+  that copies a status between structs.
+- A row of `"any"` allows every value, also a constant its function
+  writes directly; the constants a caller hands to such a function are
+  checked only where they are written into a watched field.
+- A state file that names one key twice in `writers` keeps the last; the
+  JSON reader does not refuse duplicate keys.
+- A directory of `generated` leaves out writes, not fields: a state whose
+  only fields are written in generated code is not refused for that.
+- A struct literal that leaves the field out, and the copy of a whole
+  struct (`*a = *b`), are no writes of the field.

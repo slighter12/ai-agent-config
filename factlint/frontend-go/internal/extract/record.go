@@ -18,6 +18,8 @@ import (
 type records struct {
 	byID map[string]*Function
 	used map[Unrecorded]bool
+	// writes are those of the bodies that the source of a package writes.
+	writes []Write
 }
 
 // list returns the records in the order of their ids, each with its uses
@@ -54,6 +56,8 @@ type body struct {
 	rec       *Function
 	mentioned []mention
 	source    bool
+	// written are the writes of the source to the fields of value types.
+	written []Write
 }
 
 // writes is the one place that decides which way a use of target in b is
@@ -71,9 +75,10 @@ func (b *body) writes(via string, target *ssa.Function) bool {
 
 // A recorder makes the records of the bodies found.
 type recorder struct {
-	p     *program
-	found *found
-	names *namer
+	p      *program
+	found  *found
+	names  *namer
+	values *writer
 	// bodiless holds the functions of the analyzed packages that a use
 	// names and that have no body; abstract, the methods of interfaces that
 	// a use names.
@@ -85,8 +90,8 @@ type recorder struct {
 // every function without a name, for which the compiler builds nothing.
 // Every use in a body is kept, so that a second use on a line is one more
 // finding than the baseline holds.
-func record(p *program, f *found, names *namer) (*records, error) {
-	r := &recorder{p: p, found: f, names: names, bodiless: map[string]bool{}, abstract: map[string]bool{}, records: records{byID: map[string]*Function{}, used: map[Unrecorded]bool{}}}
+func record(p *program, f *found, names *namer, values *writer) (*records, error) {
+	r := &recorder{p: p, found: f, names: names, values: values, bodiless: map[string]bool{}, abstract: map[string]bool{}, records: records{byID: map[string]*Function{}, used: map[Unrecorded]bool{}}}
 	// built holds the declarations whose bodies have a record.
 	built := map[ast.Node]bool{}
 	for fn := range f.fns {
@@ -191,6 +196,7 @@ func (r *recorder) compiled(fn *ssa.Function) *body {
 			own[anon.Syntax()] = anon
 		}
 		b.mentioned = mentions(pkg, code, own)
+		b.written = r.values.assignments(pkg, code, own)
 	}
 	// The source of a package writes the bodies of its functions. The body
 	// of an instance or of a wrapper is the compiler's.
@@ -217,7 +223,8 @@ func (r *recorder) unnamed(built map[ast.Node]bool) ([]*body, error) {
 					return nil, fmt.Errorf("%s: the function %s has no record and no name to give it one", r.p.at(fd.Pos()), fd.Name.Name)
 				}
 				rec := &Function{ID: r.names.spell.declared(obj), Pkg: pkg.PkgPath, At: r.p.at(fd.Name.Pos()), Uses: []Use{}, Unresolved: []Unresolved{}}
-				bodies = append(bodies, &body{rec: rec, mentioned: mentions(pkg, []ast.Node{fd.Body}, nil), source: true})
+				code := []ast.Node{fd.Body}
+				bodies = append(bodies, &body{rec: rec, mentioned: mentions(pkg, code, nil), written: r.values.assignments(pkg, code, nil), source: true})
 			}
 		}
 	}
@@ -230,6 +237,10 @@ func (r *recorder) make(b *body) error {
 	if b.source {
 		if err := r.write(b); err != nil {
 			return err
+		}
+		for _, w := range b.written {
+			w.Function = b.rec.ID
+			r.writes = append(r.writes, w)
 		}
 	}
 	if b.fn != nil {

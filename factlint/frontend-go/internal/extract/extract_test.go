@@ -462,7 +462,7 @@ func TestRunSaysWhatWasAnalyzed(t *testing.T) {
 	facts, byID := cases(t)
 	wantPackages := []string{
 		"cases/aliased/v1", "cases/aliased/v1alpha1", "cases/aliased/v1beta1", "cases/cmd/prog", "cases/edges", "cases/errs", "cases/generic", "cases/handed", "cases/initfunc", "cases/initvar", "cases/instwrap", "cases/lines", "cases/mw",
-		"cases/nested", "cases/nobody", "cases/nobody/user", "cases/prodonly", "cases/promoted", "cases/promoted/byalias", "cases/promoted/inner", "cases/spelled/one", "cases/spelled/t", "cases/spelled/two", "cases/tagged", "cases/unnamed", "cases/wrapped", "cases/written",
+		"cases/nested", "cases/nobody", "cases/nobody/user", "cases/prodonly", "cases/promoted", "cases/promoted/byalias", "cases/promoted/inner", "cases/spelled/one", "cases/spelled/t", "cases/spelled/two", "cases/states", "cases/tagged", "cases/unnamed", "cases/wrapped", "cases/written",
 	}
 	if !reflect.DeepEqual(facts.Packages, wantPackages) {
 		t.Errorf("packages = %q, want %q", facts.Packages, wantPackages)
@@ -1654,5 +1654,46 @@ func TestRunWritesAnInterfaceWithoutANameByItsParts(t *testing.T) {
 		if len(usesOf(byID[id], want)) != 1 {
 			t.Errorf("%s: want one use of %s\ngot: %q", id, want, targets(byID[id]))
 		}
+	}
+}
+
+// The writes to the fields of a type with constants: assignments and fields
+// of struct literals, with the constant written when the source says which
+// one it is. Reads, comparisons and nil are no writes.
+func TestRunExtractsWrites(t *testing.T) {
+	facts, err := Run("testdata/cases", []string{"prod"}, []string{"./states"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantType := ValueType{ID: "cases/states.Status",
+		Constants: []string{"cases/states.Done", "cases/states.Init", "cases/states.Last", "cases/states.Ready"},
+		// The fields of Copy are those of Order.
+		Fields: []string{"cases/states.Order.Status", "cases/states.Request.Status"}}
+	wantTypes := []ValueType{
+		{ID: "cases/states.Kind", Constants: []string{"cases/states.Big"}, Fields: []string{"cases/states.Job.Kind"}},
+		{ID: "cases/states.Level", Constants: []string{"cases/states.Low"}, Fields: []string{}},
+		wantType,
+	}
+	if !reflect.DeepEqual(facts.Types, wantTypes) {
+		t.Errorf("types = %+v, want %+v", facts.Types, wantTypes)
+	}
+	const order, request, at = "cases/states.Order.Status", "cases/states.Request.Status", "states/states.go:"
+	want := []Write{
+		{order, "cases/states.Assign", at + "25:25", "cases/states.Ready", ""},
+		{order, "cases/states.Literal", at + "27:37", "cases/states.Init", ""},
+		{order, "cases/states.Positional", at + "29:40", "cases/states.Ready", ""},
+		{order, "cases/states.Literals", at + "33:2", "cases/states.Ready", ""},
+		{order, "cases/states.Literals", at + "34:2", "", "a literal that no one constant of the type has"},
+		{order, "cases/states.Closure$1", at + "38:11", "cases/states.Done", ""},
+		{order, "cases/states.Unknown", at + "42:2", "", "a variable"},
+		{order, "cases/states.Unknown", at + "43:2", "", "an operator or a call with several results"},
+		{order, "cases/states.Unknown", at + "44:2", "", "the value of another field"},
+		{request, "cases/states.Unknown", at + "45:2", "", "a pointer to a variable"},
+		{request, "cases/states.Unknown", at + "46:3", "cases/states.Init", ""},
+		{order, "cases/states.Copied", at + "50:24", "cases/states.Init", ""},
+		{order, "cases/states.init", at + "55:21", "cases/states.Init", ""},
+	}
+	if !reflect.DeepEqual(facts.Writes, want) {
+		t.Errorf("writes:\ngot  %+v\nwant %+v", facts.Writes, want)
 	}
 }

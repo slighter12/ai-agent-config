@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"slices"
 	"sort"
@@ -20,10 +21,11 @@ import (
 	"unicode/utf8"
 )
 
-// The facts are of format 4; rules and baselines are still of format 1.
+// The facts are of format 5; rules, states and baselines are still of
+// format 1.
 const (
 	format      = 1
-	factsFormat = 4
+	factsFormat = 5
 )
 
 // vias are the kinds of use the facts tell apart. The source writes two of
@@ -39,8 +41,11 @@ func written(u use) bool {
 
 // Options selects the inputs of one run.
 type Options struct {
-	FactsPath     string
-	RulesPath     string
+	FactsPath string
+	RulesPath string
+	// StatesPath names the state file; empty checks no state. With one,
+	// RulesPath may be empty: no rules are checked.
+	StatesPath    string
 	BaselinePath  string
 	WriteBaseline bool
 	Today         time.Time
@@ -78,6 +83,27 @@ type facts struct {
 	// the name the facts use.
 	Aliases []embedded `json:"aliases"`
 	Allows  []allow    `json:"allows"`
+	// Types are the types with constants of their own, each with the
+	// fields that hold one; Writes are the places where the source gives
+	// such a field a value.
+	Types  []valueType `json:"types"`
+	Writes []write     `json:"writes"`
+}
+
+type valueType struct {
+	ID        string   `json:"id"`
+	Constants []string `json:"constants"`
+	Fields    []string `json:"fields"`
+}
+
+// write is one place where the source of Function gives Field a value: the
+// constant Value, or one that is not known, for the reason Unknown.
+type write struct {
+	Field    string `json:"field"`
+	Function string `json:"function"`
+	At       string `json:"at"`
+	Value    string `json:"value"`
+	Unknown  string `json:"unknown"`
 }
 
 type embedded struct {
@@ -160,6 +186,27 @@ type rule struct {
 	Evidence string `json:"evidence"`
 }
 
+type stateFile struct {
+	Format int     `json:"format"`
+	States []state `json:"states"`
+}
+
+// A state names a type whose values only some functions may write. Writers
+// maps the id of a function to the constants it may write, or to "any" for
+// one that passes a value on without choosing it. A function written
+// inside a listed one is covered by its row, unless it has its own.
+// Fields, when given, are the fields of Type whose writes are checked;
+// without it, every field of Type is. Generated lists directories whose
+// writes are not checked.
+type state struct {
+	ID        string                     `json:"id"`
+	Type      string                     `json:"type"`
+	Fields    []string                   `json:"fields"`
+	Generated []string                   `json:"generated"`
+	Writers   map[string]json.RawMessage `json:"writers"`
+	Evidence  string                     `json:"evidence"`
+}
+
 type baseline struct {
 	Format     int             `json:"format"`
 	Violations []baselineEntry `json:"violations"`
@@ -223,7 +270,7 @@ func Run(opts Options, stdout, stderr io.Writer) int {
 // names is in the facts, and what its kind finds. Exceptions and the
 // baseline then decide which of the violations are findings.
 func check(opts Options) (findings []finding, notes []string, err error) {
-	fc, rf, base, baseExists, err := loadInputs(opts)
+	fc, rf, sf, base, baseExists, err := loadInputs(opts)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -259,6 +306,13 @@ func check(opts Options) (findings []finding, notes []string, err error) {
 			notes = append(notes, note)
 		}
 	}
+	for _, s := range sf.States {
+		found, err := ix.checkState(s, ruleIDs)
+		if err != nil {
+			return nil, nil, err
+		}
+		violations = append(violations, found...)
+	}
 	violations, findings = except(violations, fc.Allows, ruleIDs, opts.Today)
 	ratcheted, err := compare(opts, base, baseExists, violations)
 	if err != nil {
@@ -269,11 +323,12 @@ func check(opts Options) (findings []finding, notes []string, err error) {
 	return findings, notes, nil
 }
 
-// loadInputs reads the facts, the rules and the baseline, which need not
-// exist yet, and refuses a format this factlint does not read and a rules
-// file that holds no rule.
-func loadInputs(opts Options) (fc *facts, rf *rulesFile, base *baseline, baseExists bool, err error) {
-	fc, rf, base = &facts{}, &rulesFile{}, &baseline{}
+// loadInputs reads the facts, the rules, the states and the baseline, which
+// need not exist yet, and refuses a format this factlint does not read and a
+// rules or state file that holds nothing to check. The rules file may be
+// missing when a state file is given.
+func loadInputs(opts Options) (fc *facts, rf *rulesFile, sf *stateFile, base *baseline, baseExists bool, err error) {
+	fc, rf, sf, base = &facts{}, &rulesFile{}, &stateFile{}, &baseline{}
 	if err := load(opts.FactsPath, fc); err != nil {
 		// Facts of another format can hold fields that this factlint does
 		// not know; that they are of another format is what to say.
@@ -281,32 +336,44 @@ func loadInputs(opts Options) (fc *facts, rf *rulesFile, base *baseline, baseExi
 			Format int `json:"format"`
 		}
 		if data, readErr := os.ReadFile(opts.FactsPath); readErr == nil && json.Unmarshal(data, &head) == nil && head.Format != factsFormat {
-			return nil, nil, nil, false, fmt.Errorf("unsupported format: facts %d (want %d); write the facts again with the front-end of this factlint", head.Format, factsFormat)
+			return nil, nil, nil, nil, false, fmt.Errorf("unsupported format: facts %d (want %d); write the facts again with the front-end of this factlint", head.Format, factsFormat)
 		}
-		return nil, nil, nil, false, fmt.Errorf("facts: %w", err)
+		return nil, nil, nil, nil, false, fmt.Errorf("facts: %w", err)
 	}
-	if err := load(opts.RulesPath, rf); err != nil {
-		return nil, nil, nil, false, fmt.Errorf("rules: %w", err)
+	noRules := opts.StatesPath != "" && opts.RulesPath == ""
+	if noRules {
+		rf.Format = format
+	} else if err := load(opts.RulesPath, rf); err != nil {
+		return nil, nil, nil, nil, false, fmt.Errorf("rules: %w", err)
 	}
 	if fc.Format != factsFormat || rf.Format != format {
-		return nil, nil, nil, false, fmt.Errorf("unsupported format: facts %d (want %d), rules %d (want %d); write the facts again with the front-end of this factlint", fc.Format, factsFormat, rf.Format, format)
+		return nil, nil, nil, nil, false, fmt.Errorf("unsupported format: facts %d (want %d), rules %d (want %d); write the facts again with the front-end of this factlint", fc.Format, factsFormat, rf.Format, format)
 	}
 	// A file without a rule checks nothing: it would pass like one whose
-	// rules all hold.
-	if len(rf.Rules) == 0 {
-		return nil, nil, nil, false, errors.New("rules: the file holds no rule")
+	// rules all hold. The same holds for a state file.
+	if len(rf.Rules) == 0 && !noRules {
+		return nil, nil, nil, nil, false, errors.New("rules: the file holds no rule")
+	}
+	if opts.StatesPath != "" {
+		if err := load(opts.StatesPath, sf); err != nil {
+			return nil, nil, nil, nil, false, fmt.Errorf("states: %w", err)
+		} else if sf.Format != format {
+			return nil, nil, nil, nil, false, fmt.Errorf("states: unsupported format %d (want %d)", sf.Format, format)
+		} else if len(sf.States) == 0 {
+			return nil, nil, nil, nil, false, errors.New("states: the file holds no state")
+		}
 	}
 	baseExists = true
 	if err := load(opts.BaselinePath, base); errors.Is(err, fs.ErrNotExist) {
 		baseExists = false
 	} else if err != nil {
-		return nil, nil, nil, false, fmt.Errorf("baseline: %w", err)
+		return nil, nil, nil, nil, false, fmt.Errorf("baseline: %w", err)
 	} else if base.Format != format {
-		return nil, nil, nil, false, fmt.Errorf("baseline: unsupported format %d", base.Format)
+		return nil, nil, nil, nil, false, fmt.Errorf("baseline: unsupported format %d", base.Format)
 	} else if len(base.Unresolved) > 0 {
-		return nil, nil, nil, false, errors.New("baseline: it counts unresolved calls, which only the rule kind forbid-reach found, and that kind was removed; delete the entries of \"unresolved\"")
+		return nil, nil, nil, nil, false, errors.New("baseline: it counts unresolved calls, which only the rule kind forbid-reach found, and that kind was removed; delete the entries of \"unresolved\"")
 	}
-	return fc, rf, base, baseExists, nil
+	return fc, rf, sf, base, baseExists, nil
 }
 
 // An index holds the facts once they are checked, by the names rules use.
@@ -440,6 +507,16 @@ func indexFacts(fc *facts) (*index, error) {
 	}
 	for _, a := range fc.Aliases {
 		ix.aliases[a.ID] = a.StandsFor
+	}
+	// A write is in a body that has a record, and says either its value or
+	// why that is not known.
+	for _, w := range fc.Writes {
+		if ix.byID[w.Function] == nil {
+			return nil, fmt.Errorf("facts: the write of %q at %q is in %q, which has no record", w.Field, w.At, w.Function)
+		}
+		if (w.Value == "") == (w.Unknown == "") {
+			return nil, fmt.Errorf("facts: the write of %q at %q does not say exactly one of its value and why that is not known", w.Field, w.At)
+		}
 	}
 	return ix, nil
 }
@@ -739,6 +816,110 @@ func (ix *index) forbidStaticReach(r rule) ([]site, string, error) {
 	}
 	note := fmt.Sprintf("%s: searched %d function(s) from %s and did not follow %d call(s) through an interface or a function value, %d use(s) of a function without a Go body, and %d reflective call(s); what those run is not checked", r.ID, searched, r.Entry, stopped, bodiless, reflective)
 	return violations, note, nil
+}
+
+// checkState finds the writes of the fields of the state's type that its
+// writers table does not allow: by a function that has no row, of a
+// constant that is not in the row, or of a value that is not known, unless
+// the row says "any". A function written inside another has the row of the
+// nearest that has one. Writes in the generated directories are not
+// looked at. Anything the state names that the facts do not hold is an
+// error, so that a typo cannot pass. ids holds the ids of the rules and
+// states before it.
+func (ix *index) checkState(s state, ids map[string]bool) ([]site, error) {
+	if s.ID == "" || s.Type == "" {
+		return nil, fmt.Errorf("state %q: id and type are required", s.ID)
+	}
+	if ids[s.ID] {
+		return nil, fmt.Errorf("state %q: duplicate id", s.ID)
+	}
+	ids[s.ID] = true
+	if fe := ix.facts.Frontend; fe.Precision != "typed" {
+		return nil, fmt.Errorf("state %q: needs typed facts, but the %s front-end reports %q", s.ID, fe.Language, fe.Precision)
+	}
+	unknown := func(what, id, problem string, among func(yield func(string) bool)) error {
+		if near := nearest(id, among); len(near) > 0 {
+			problem += "; the names most like it in the facts: " + strings.Join(near, ", ")
+		}
+		return fmt.Errorf("state %q: %s %q %s", s.ID, what, id, problem)
+	}
+	i := slices.IndexFunc(ix.facts.Types, func(t valueType) bool { return t.ID == s.Type })
+	if i < 0 {
+		return nil, unknown("type", s.Type, "is not in the facts as a type with constants; if it was renamed or removed, update the state", func(yield func(string) bool) {
+			for _, t := range ix.facts.Types {
+				if !yield(t.ID) {
+					return
+				}
+			}
+		})
+	}
+	typ := ix.facts.Types[i]
+	// The fields checked: those the state names, each a field of its type,
+	// or every field of the type. A state that watches no field could
+	// never fail.
+	fields := typ.Fields
+	if s.Fields != nil {
+		fields = s.Fields
+	}
+	for _, f := range s.Fields {
+		if slices.Contains(typ.Fields, f) {
+			continue
+		}
+		for _, other := range ix.facts.Types {
+			if slices.Contains(other.Fields, f) {
+				return nil, fmt.Errorf("state %q: field %q holds a %s, not a %s", s.ID, f, other.ID, s.Type)
+			}
+		}
+		return nil, unknown("field", f, "is not in the facts as a field of "+s.Type+"; if it was renamed or removed, update the state", slices.Values(typ.Fields))
+	}
+	if len(fields) == 0 {
+		return nil, fmt.Errorf("state %q: no field of %s is in the facts, so the state could never fail; name a type that a field of a struct holds", s.ID, s.Type)
+	}
+	rows := map[string][]string{}
+	for _, fn := range slices.Sorted(maps.Keys(s.Writers)) {
+		raw := s.Writers[fn]
+		if ix.byID[fn] == nil {
+			return nil, unknown("writer", fn, "is not in the facts as a function; if it was renamed or removed, update the state", ix.records)
+		}
+		var values []string
+		if string(raw) == `"any"` {
+			values = nil
+		} else if err := json.Unmarshal(raw, &values); err != nil || values == nil {
+			return nil, fmt.Errorf("state %q: writer %q takes a list of constants or \"any\"", s.ID, fn)
+		}
+		for _, v := range values {
+			if !slices.Contains(typ.Constants, v) {
+				return nil, unknown("constant", v, "is not in the facts as a constant of "+s.Type+"; if it was renamed or removed, update the state", slices.Values(typ.Constants))
+			}
+		}
+		rows[fn] = values
+	}
+	var violations []site
+	for _, w := range ix.facts.Writes {
+		if !slices.Contains(fields, w.Field) || slices.ContainsFunc(s.Generated, func(dir string) bool { return strings.HasPrefix(w.At, strings.TrimSuffix(dir, "/")+"/") }) {
+			continue
+		}
+		writer, row, listed := w.Function, []string(nil), false
+		for f := ix.byID[w.Function]; f != nil && !listed; f = ix.byID[f.Parent] {
+			writer = f.ID
+			row, listed = rows[f.ID]
+		}
+		var problem string
+		switch {
+		case !listed:
+			problem = fmt.Sprintf("%s is no writer of %s; add it to the state's writers or move the write", w.Function, s.Type)
+		case row == nil:
+		case w.Unknown != "":
+			problem = fmt.Sprintf("%s writes a value that is not known (%s); write a constant, or list the writer as \"any\" if it only passes a value on", writer, w.Unknown)
+		case !slices.Contains(row, w.Value):
+			problem = fmt.Sprintf("%s may not write %s", writer, w.Value)
+		}
+		if problem != "" {
+			violations = append(violations, site{s.ID, w.Function, w.Field, w.At,
+				fmt.Sprintf("%s: %s: %s [%s -> %s]", w.At, s.ID, problem, w.Function, w.Field)})
+		}
+	}
+	return violations, nil
 }
 
 // except matches violations with the exceptions. An exception excuses as
