@@ -1,4 +1,4 @@
-module ai-agent-config/factlint/frontend-go
+module github.com/slighter12/ai-agent-config/factlint/frontend-go
 
 go 1.27.3
 

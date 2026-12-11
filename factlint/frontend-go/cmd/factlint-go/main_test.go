@@ -14,7 +14,7 @@ import (
 	"strings"
 	"testing"
 
-	"ai-agent-config/factlint/frontend-go/internal/extract"
+	"github.com/slighter12/ai-agent-config/factlint/frontend-go/internal/extract"
 )
 
 const testdata = "../../internal/extract/testdata/"

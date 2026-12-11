@@ -8,7 +8,7 @@ import (
 	"os"
 	"time"
 
-	"ai-agent-config/factlint/internal/lint"
+	"github.com/slighter12/ai-agent-config/factlint/internal/lint"
 )
 
 func main() {

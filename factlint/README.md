@@ -10,6 +10,14 @@ go -C factlint/frontend-go run ./cmd/factlint-go -dir /path/to/module ./cmd/... 
 go -C factlint run ./cmd/factlint -facts facts.json -rules factlint.rules.json -baseline factlint.baseline.json
 ```
 
+From another module, run both commands at a pinned commit, without a
+checkout of this repository:
+
+```sh
+go run github.com/slighter12/ai-agent-config/factlint/frontend-go/cmd/factlint-go@<commit> ./cmd/... > facts.json
+go run github.com/slighter12/ai-agent-config/factlint/cmd/factlint@<commit> -facts facts.json
+```
+
 The front-end's arguments name the programs to analyze. Facts cover those
 packages and every main-module package they import; code no selected program
 links, such as mocks used only by tests, is left out. The default `./...`

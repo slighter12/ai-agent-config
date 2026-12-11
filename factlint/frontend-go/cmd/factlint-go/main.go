@@ -13,7 +13,7 @@ import (
 	"os"
 	"strings"
 
-	"ai-agent-config/factlint/frontend-go/internal/extract"
+	"github.com/slighter12/ai-agent-config/factlint/frontend-go/internal/extract"
 )
 
 func main() {
