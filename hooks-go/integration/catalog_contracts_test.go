@@ -481,14 +481,15 @@ func TestCodeReviewUntrackedReadTOCTOUContract(t *testing.T) {
 func TestLocalSkillsExposeCodexInterfaceMetadata(t *testing.T) {
 	repoRoot := filepath.Clean(filepath.Join("..", ".."))
 	tests := map[string]string{
-		"mcp-builder-go": "MCP Builder Go",
-		"how":            "How",
-		"why":            "Why",
-		"blast-radius":   "Blast Radius",
-		"verify-app":     "Verify App",
-		"tidy":           "Tidy",
-		"unslop":         "Unslop",
-		"step-back":      "Step Back",
+		"mcp-builder-go":     "MCP Builder Go",
+		"how":                "How",
+		"why":                "Why",
+		"blast-radius":       "Blast Radius",
+		"verify-app":         "Verify App",
+		"tidy":               "Tidy",
+		"unslop":             "Unslop",
+		"step-back":          "Step Back",
+		"interleaving-audit": "Interleaving Audit",
 	}
 	for name, displayName := range tests {
 		t.Run(name, func(t *testing.T) {

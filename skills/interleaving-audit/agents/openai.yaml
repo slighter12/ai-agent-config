@@ -1,0 +1,5 @@
+interface:
+  display_name: "Interleaving Audit"
+  short_description: "Read one risky flow for defects that need a bad order of steps"
+policy:
+  allow_implicit_invocation: false

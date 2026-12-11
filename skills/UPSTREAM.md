@@ -71,6 +71,12 @@ The local catalog vendors the promoted runtime artifacts under upstream `skills/
 - Pointers: "Use `why` step 2" becomes "Use the `why` skill and follow its Step 2", and "Write it through `unslop`" becomes "Use the `unslop` skill on the writeup".
 - Local additions: the `code-review` and plan sentences in the intro, "Also check retries, concurrent callers, and configuration keys" in step 3, and "secrets" in the stripping line. Labels use `**Label**: text`.
 
+`skills/interleaving-audit/` is a local extension informed by pstack `create-formal-verification-skill` and `maintain-formal-verification-skill` (read from a local copy on 2026-12-11 whose commit was not recorded). It is new prose, not a port, so Block-Level Verbatim Stitching does not apply and it is not listed under "Files adapted from these sources":
+
+- Principles kept, restated for a reading audit: choose the target where a break harms users most and tests reach least; findings stay findings, and product code is not changed unless the user asks; replay each finding against the real code step by step and treat it as wrong until every step is shown possible; be honest about scope; tell each finding as a short sequence of steps in the code's own words with the harm in one sentence.
+- Not adopted: models, model checkers and provers, the able-to-fail and rerun requirements, sync commits and coverage records, generated project-local verify skills, and the maintenance loop. The audit is one-off and leaves only a report.
+- Local additions: the six-part reading method (actors, shared state, steps with the transaction-handle, read-check-write, lock-order, crash-boundary, second-instance, and connection checks, promises, interleavings, promises that hold), the Boundaries section, the user-only deployment questions, and the When not to use pointer to `code-review`.
+
 `skills/how/` divergences from pstack `how`, `how/references/explainer-prompt.md`, and `explorer-prompt.md` at `d457567`:
 
 - Single-Window dispatch: the model-slug paragraph, the Task subagent spawns, the explainer and explorer template preambles, and step 4 Present are not adopted. The session explores and explains itself; read-only `explorer` subagents run only when raw search output would bloat the window. Seams follow from it: Simple "Spawn one explainer..." becomes "explore and explain in one pass in this session", "Spawn all explorers in a single message" becomes the dispatch condition, "Once all explorers have returned, spawn one explainer" becomes "Once every angle has returned, reconcile the findings", "Other explorers are investigating different slices of the same subsystem in parallel" is dropped from the explorer contract, and "The explorers did the work" becomes "When explorers did the work".
@@ -250,8 +256,9 @@ These upstream `main` commits landed after the pinned `v1.3.1` commit. They are 
 - `tidy`
 - `unslop`
 - `step-back`
+- `interleaving-audit`
 
-These remain outside the upstream set and are marked `local extension` in the canonical catalog. `mcp-builder-go` and `step-back` are user-invoked (`step-back` is the user's explicit brake on a drifting task); the others are model-invoked so other skills can call them by name.
+These remain outside the upstream set and are marked `local extension` in the canonical catalog. `mcp-builder-go`, `step-back`, and `interleaving-audit` are user-invoked (`step-back` is the user's explicit brake on a drifting task, and `interleaving-audit` is a one-off audit the user starts); the others are model-invoked so other skills can call them by name.
 Each carries local `agents/openai.yaml` interface metadata so Codex presents a human-readable name and description.
 
 ## Required overlays
