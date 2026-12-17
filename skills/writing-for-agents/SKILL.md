@@ -29,7 +29,7 @@ Every document and pointer you add spends one of two budgets:
 
 Keep `AGENTS.md` / `CLAUDE.md` under 150–200 lines; push reference material and stage procedures into skills or pointer docs.
 
-**Single-Skill Self-Sufficiency**: coding harnesses auto-activate at most 1–2 skills per prompt, chosen by `description` similarity. Never split one workflow's safety invariants across several micro-skills that must co-activate; each stage skill carries its own compact Pre-Flight Gate.
+**Single-Skill Self-Sufficiency**: coding harnesses auto-activate at most 1–2 skills per prompt, chosen by `description` similarity. Never split one workflow's safety invariants across several micro-skills that must co-activate; rules for every task live once in `AGENTS.md` / `CLAUDE.md`, and a stage skill states only what its own step does with them.
 
 Material reached only through a pointer escapes context load at the price of the pointer's own line; material with no pointer at all rides entirely on cognitive load.
 

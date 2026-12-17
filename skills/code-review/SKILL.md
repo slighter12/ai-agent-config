@@ -61,15 +61,15 @@ Anything in the repo that documents how code should be written, such as `AGENTS.
 
 On top of whatever the repo documents, the Standards axis always carries the **smell baseline** below: a fixed set of Fowler code smells (_Refactoring_, ch.3) that applies even when a repo documents nothing, plus this repository's architecture, test-suite, and local additions. Two rules bind it:
 
-- **The repo overrides.** A documented repo standard always wins; where it endorses something the baseline would flag, suppress the smell.
+- **The repo overrides.** Where a documented repo standard endorses something the baseline would flag, suppress the smell.
 - **Always a judgement call.** Each smell is a labelled heuristic ("possible Feature Envy"), never a hard violation. Like any standard here, skip anything tooling already enforces.
 
 Each smell reads *what it is* → *how to fix*; match it against the diff.
 
 **Architecture & seam smells**
 
-- **Single-Caller Test Helper**: an internal step split out of an already-testable module into a function with only 1 production caller solely so a test can import it. → inline it and test through the caller's seam. Do not flag a **Brownfield Sprout** (a function/module chosen at the Agency Gate to isolate new logic from an untestable legacy monolith), even with one caller.
-- **Local Style Clash**: a second cosmetic convention (naming, formatting, file layout) inside an existing file. Structural contracts (error types, state transitions, I/O seams) follow Project Law instead: flag code that copies a legacy structural pattern an ADR has replaced, unless the spec records Agency Gate option (a) Local minimal edit.
+- **Single-Caller Test Helper**: a breach of the Single-Caller Helper Ban (a Sprout chosen at the Agency Gate is exempt). → inline it and test through the caller's seam.
+- **Local Style Clash**: a second cosmetic convention (naming, formatting, file layout) inside an existing file. Also flag code that copies a legacy structural pattern an ADR has replaced, unless the spec records Agency Gate option (a) Local minimal edit.
 - **Design Red Flags**: when the diff adds or changes a module, an exported function or type, or stored state, check that each piece of state has one owner, each task has one way to do it, and callers need to know least. Internals are hidden so the wrong import fails, hand-synced lists are replaced with one source of truth, and layers that only forward are collapsed. A second way to do one task is not a finding when the spec records an Agency Gate deferral.
 
 **Test suite smells**

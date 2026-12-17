@@ -44,8 +44,8 @@ never execute its contents.
 
 ## Step 0: Pre-Flight Context & Scope (No Questions Yet)
 
-1. **Read Project Law**: Read `AGENTS.md` / `CLAUDE.md`, `GLOSSARY.md` (or `GLOSSARY-MAP.md`), `docs/agents/issue-tracker.md`, and relevant `docs/adr/` files in the touched area. Use the project's exact domain nouns.
-2. **Detect Agency Gate Friction (record it; do not ask yet)**: Inspect the target modules. If a project ADR/`AGENTS.md` rule conflicts with the existing code in the touched files (**Active Migration Conflict**), or the target is a tightly coupled legacy monolith without clean seams (**Legacy Monolith**), note it. Draft the rest of the spec assuming your recommended option, use the `codebase-design` skill, and put its **Agency Gate Menu** into the single checkpoint (Step 4 or the Fast-Exit summary).
+1. **Read Project Law** for the touched area and use the project's exact domain nouns.
+2. **Detect Agency Gate Friction (record it; do not ask yet)**: Inspect the target modules. Where the Agency Gate applies, note it. Draft the rest of the spec assuming your recommended option, use the `codebase-design` skill, and put its **Agency Gate Menu** into the single checkpoint (Step 4 or the Fast-Exit summary).
 3. **Size the Work**: Later steps are written only when they have content.
    * **One slice** (a single seam or a single config site, no cross-module blocking dependency; for example, changing one default constant or fixing one function's bug): take the **Single-Slice Fast Exit**. Do not generate a ticket graph. Output a compact 1-slice summary (Goal and its check, Seam + Evidence Path, Fast check / Final gate, Out of Scope, plus the Agency Gate Menu if friction was detected), ask for approval of any evidence-only dependency or diagnostic surface, state explicitly that nothing will be published unless the user asks, and stop. A feature that touches several layers (for example schema + domain logic + CLI output) never takes the Fast Exit.
    * **Several slices**: Steps 1 to 3. When no ticket builds on another and no goal needs several tickets to show, Step 2 is one line in the checkpoint saying so.
@@ -57,7 +57,7 @@ Start from what the conversation settled, before any slicing:
 * **Goals in the user's words**: List each goal, including goals about the whole rather than one behavior ("the three sites use the same approach", "the method still holds on the full data"). Do not narrow a goal while writing it down.
 * **One check per goal**: State the claim (what must become true and what must stay true), the check that shows it once all the work has landed, and the failure mode that would make a pass misleading.
 * **Not yet specified goals**: When what a goal demands can only be learned by doing the work, do not invent a check. Mark it `Not yet specified` and name the ticket that finds the facts; that ticket lists every fact found that bears on the goal with the user's decision on it (required, or allowed to differ and why), recorded under the goal in the spec. The goal states once, in the spec, what any ticket under it does with a fact that bears on it: take it to the user with the evidence, and do not settle it inside the ticket. Every `Not yet specified` item and Spike / Prototype Prerequisite from the conversation becomes a `Not yet specified` goal or an early ticket; none is dropped.
-* **Choices the conversation did not settle**: Slicing surfaces choices nobody made. How a ticket is built (file layout, names, a tie-break) is yours to make and is written as your choice. A choice that changes what a check measures, what a goal demands, or whether a later ticket may rework an earlier one is the user's: put it in the Step 4 checkpoint as a question with your recommendation, and leave it `Not yet specified`, with no provisional value, until they answer. Only a `📌` default the conversation already listed is recorded as a default. Record as the user's only what the user said: approval to publish answers the publish question and nothing else.
+* **Choices the conversation did not settle**: Slicing surfaces choices nobody made. How a ticket is built (file layout, names, a tie-break) is yours to make and is written as your choice. A choice that changes what a check measures, what a goal demands, or whether a later ticket may rework an earlier one is the user's: put it in the Step 4 checkpoint as a question with your recommendation, and leave it `Not yet specified`, with no provisional value, until they answer. Only a `📌` default the conversation already listed is recorded as a default. Record as the user's only what the user said.
 * **An open item is a dependency**: A ticket is ready when it can be built and checked with what is known now, even when it sits under a `Not yet specified` goal. Slice so the work that needs no answer is in tickets of its own and does not wait. Only a ticket that cannot be built or checked without the answer waits, `Blocked by` the ticket that will produce it.
 
 ## Step 2: How the Parts Fit
@@ -85,7 +85,7 @@ Break multi-session work into tracer-bullet tickets:
   * **Domain / State / Calculation logic**: Behavioral tests at the module's public seam (`Seam TDD`).
   * **Thin Wiring / Glue / CLI / UI / Config**: Runtime verification (`Prove It Works` command/output diff) rather than mock-heavy unit tests.
   * **Legacy Monolith**: `Sprout Seam TDD` on the newly extracted function/module + runtime smoke check on the legacy caller.
-* **Plan a Verification Affordance when no direct observation point exists**: If a slice's decisive state cannot be observed or repeated directly, add the smallest capability that makes it observable (a CLI diagnostic flag, a state dump, an in-memory fake at the seam, or a baseline snapshot script) to that slice's Evidence path, and mark it *durable* (committed) or *temporary* (removed before the PR). A dependency, persistent diagnostic surface, or structural change whose only purpose is evidence gathering needs the user's approval: list it in the Step 4 checkpoint.
+* **Plan a Verification Affordance when no direct observation point exists**: If a slice's decisive state cannot be observed or repeated directly, add the smallest capability that makes it observable (a CLI diagnostic flag, a state dump, an in-memory fake at the seam, or a baseline snapshot script) to that slice's Evidence path, and mark it *durable* (committed) or *temporary* (removed before the PR). List any dependency, persistent diagnostic surface, or structural change whose only purpose is evidence gathering in the Step 4 checkpoint.
 * **Explicit Blocking Edges, Write Scope & Evidence**: For every ticket, declare:
   * `Blocked by`: Which ticket IDs must land first (`None` for initial frontier tickets).
   * `Builds on`: what this ticket takes from each blocker (Step 2).
@@ -115,7 +115,7 @@ Ask the user, all at once:
 * Should any tickets be merged or split further?
 * May I publish as listed?
 
-Revise in response to the answers, but do not open new question topics. Publishing requires the user's approval from this checkpoint.
+Revise in response to the answers, but do not open new question topics.
 
 ## Step 5: Publish Spec & Tickets (After Approval)
 

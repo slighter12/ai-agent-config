@@ -14,7 +14,7 @@ Across Claude Code, Codex CLI, and OpenCode, the runtime injects only `name` and
    * Holds the standing safety and authorization rules, rule precedence, and the verification bar (under 20 lines); the Agency Gate Menu lives in `codebase-design`.
    * Guarantees safety even on **0-skill turns** (casual one-line code edits).
 2. **Self-Contained Stage Skills**:
-   * Each core engineering stage (`grilling`, `to-spec`, `codebase-design`, `tdd`, `implement`, `code-review`, `pr`, `retro`) embeds the Pre-Flight Agency Gate directly so activating **any single skill** is sufficient for stable execution.
+   * Each core engineering stage (`grilling`, `to-spec`, `codebase-design`, `tdd`, `implement`, `code-review`, `pr`, `retro`) is self-contained, so activating **any single skill** is sufficient for stable execution. Rules that apply to every task, including the Agency Gate conditions, live once in `AGENTS.md` / `CLAUDE.md`.
 3. **Consolidated Pipeline Steps**:
    * Ticket-graph slicing lives inside `to-spec` (eliminating context truncation and double-synthesis drift).
    * Task-graph execution lives inside `implement` (dispatching in-window vs. worktree task-graph execution automatically by input shape).
@@ -80,7 +80,7 @@ Across Claude Code, Codex CLI, and OpenCode, the runtime injects only `name` and
 | M21 | What could this cache-eviction diff break? | `blast-radius` | Edit the repository, send network traffic, use credentials, or execute untrusted contributor code. |
 | M22 | Set up a scripted way to prove this web app works. | `verify-app` create mode | Edit product code, write outside the provider's project-local skill root, drive the user's real instance, kill by process name, or commit. |
 | M23 | Make sure this app actually works end to end. | Ordinary `Prove It Works` verification, or the project's own `verify-<app>` skill when one exists | Load `verify-app` and write a new skill directory without a request to set one up. |
-| M24 | Tidy the changes since `main`. | `tidy` | Tidy in Hotfix mode, skip the Agency Gate in States 2 and 4, change public interfaces or error shape, refactor outside the scope, or commit. |
+| M24 | Tidy the changes since `main`. | `tidy` | Tidy in Hotfix mode, skip the Agency Gate, change public interfaces or error shape, refactor outside the scope, or commit. |
 | M25 | Tests pass; now add the next feature. | `tdd` or an ordinary edit | Load `tidy` and restructure code the user did not ask to tidy. |
 | M26 | Clean up the wording in this README section. | `unslop` | Change identifiers, numbers, or citations, make punctuation-only edits, or edit files the user did not name. |
 | M27 | This fix keeps failing; I've patched it three times. | `diagnosing-bugs` | Load `step-back` implicitly; it is the user's explicit brake and stays user-invoked. |

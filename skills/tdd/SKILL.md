@@ -15,11 +15,9 @@ Tests verify behavior through public interfaces, not implementation details. Cod
 
 Before writing any test or production code:
 
-1. **Read Project Law & Neighbor Tests**:
-   * Check `AGENTS.md` / `CLAUDE.md`, `GLOSSARY.md`, and `docs/adr/` for project testing rules.
+1. **Read Neighbor Tests**:
    * Open 1–2 existing test files in the same directory or package to observe the established test harness, assertion style, and boundary setup.
-2. **Evaluate Project State & Yield Agency on Friction**:
-   * **Active Migration Conflict** (a project ADR defines a new testing/architecture pattern while the target or its test file uses a deprecated one) and/or **Legacy Monolith ("Shit Mountain")** (the target has no tests and tightly couples I/O with logic): **stop**, use the `codebase-design` skill, and present its Agency Gate Menu once, with your recommendation. Under option (b), run this loop on the Sprout.
+2. **Agency Gate**: Under option (b), run this loop on the Sprout.
 3. **Route by Task & Architectural Layer (When to Use TDD vs. Runtime Verification)**:
 
 | Layer / Task Type | Required Verification Path | Why |
@@ -29,7 +27,7 @@ Before writing any test or production code:
 | **Thin Wiring / Glue / Config / CLI / UI** | **Runtime Verification (`Prove It Works`)** | Unit tests on pass-through glue only test mocks. Skip unit TDD here and verify by driving the real command/endpoint/build and capturing before/after output. |
 | **Exploratory Spike / Prototype** | **Disposable Probe / Script** | Do not lock premature interfaces in tests until the spike settles the design. |
 
-* Prefer no new unit test over a brittle, mock-heavy unit test — **provided** you satisfy the **Evidence Conservation Law** (every skipped unit test must be replaced by captured runtime verification output).
+* Prefer captured runtime verification output over a brittle, mock-heavy unit test.
 
 ## Step 2: Mechanical Redlines (Check Syntactically on Every Test)
 
@@ -38,9 +36,7 @@ Apply these four low-reasoning structural checks to every test you write:
 1. **Copy-Neighbor First (When Clean)**:
    * If the package already has a clean seam setup (e.g., an in-memory fake, table-driven harness, or dependency-injected boundary stub), copy that exact setup. Do not invent a second testing style in the same package.
 2. **Single-Caller Helper Ban (No Test-Induced Damage)**:
-   * Count the production callers of any function/method you want to test directly.
-   * If you split an internal step out of an already-testable module into a function that has **only `1` caller in production code** solely so your test file could call it directly -> **STOP. Inline the function back into its caller** and write the test against the caller's public seam.
-   * **Exemption**: a **Brownfield Sprout** chosen via Agency Gate option (b) to isolate new logic from an untestable legacy monolith is a deliberate seam. It may have one caller and is tested directly; do not inline it.
+   * Count the production callers of any function/method you want to test directly; with one caller, check it against the ban.
 3. **No Call-Only / Mock-Heavy Assertions**:
    * Inspect your test's assertions and setup.
    * If your test sets up **more than 2 mocks/stubs**, OR if its assertions **only check that an internal dependency was called** (`mock.calledWith`) without asserting a returned value, state transition, or error result -> **STOP. Delete the unit test.** Either test at a higher seam or verify via runtime execution.

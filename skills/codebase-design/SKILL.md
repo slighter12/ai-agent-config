@@ -9,12 +9,9 @@ metadata:
 
 Design **deep modules**: a lot of behaviour behind a small interface, placed at a clean seam, testable through that interface. Use this language and these principles wherever code is being designed or restructured. The aim is leverage for callers, locality for maintainers, and testability for everyone. Design for high **local legibility** too: a change that looks right from a single file is right for the whole repository.
 
-## 1. Pre-Flight Context & User Agency Gate
+## 1. Agency Gate Menu
 
-Before proposing or restructuring an interface:
-1. **Check Project Law**: Read `AGENTS.md` / `CLAUDE.md`, `GLOSSARY.md`, and `docs/adr/`. Project ADRs always override default design heuristics.
-2. **Separate structural contracts from cosmetics**: Error types and error-return shape, state transitions, I/O seams, and public interfaces are **structural contracts** governed by Project Law (`AGENTS.md` / ADRs). Only cosmetic conventions (naming, formatting, file layout, import order) follow the local file.
-3. **Evaluate the Brownfield vs. Greenfield Reality**: When an ADR specifies a new pattern while the target module uses an older one (**Active Migration Conflict**), or the target is a tightly coupled legacy function with no clean seam (**Legacy Monolith ("Shit Mountain")**), stop and present the canonical **Agency Gate Menu** once, with your recommendation. This is the canonical menu; other skills present it from here:
+At the Agency Gate, present this menu once, with your recommendation. This is the canonical menu; other skills present it from here:
    * **(a) Local minimal edit** — follow the legacy file's pattern for a minimal diff, verified by a runtime check.
    * **(b) Sprout at the seam** — put the new behavior in a clean function/module that follows the ADR, test it with Seam TDD, and leave a 1–3 line call site in the legacy file.
    * **(c) Characterization check + local tidy first** — lock current behavior with a characterization test, tidy locally, then make the change.
@@ -101,7 +98,6 @@ When designing an interface, ask:
      * Subtraction stops at meaning: do not inline away a name that carries intent, merge unrelated logic into one function, or remove a seam that serves testability.
    * **Laziness Protocol**:
      * **Consolidate decisions.** Do not repeat the same choice in several places. Put it behind one source of truth and pass the result as a simple flag.
-     * **Minimize the diff.** Make the smallest change that solves the problem. Fewer lines beat "elegant" boilerplate.
 3. **Caller Usage & Data Shape First**:
    * Before writing signatures, write the most common caller's usage snippet, then the core data shape (types, state machine, or table registry) that makes illegal states unrepresentable. Parse external data into that shape once at the edge.
    * Derive the signatures from the caller usage, not the reverse.
@@ -113,12 +109,12 @@ When designing an interface, ask:
 
 When adding or changing behavior inside a legacy file that lacks tests or mixes I/O with domain logic:
 
-1. **Do Not Imitate Structural Debt**: Match the local file's cosmetic conventions (naming, formatting), but **never** copy its God-function coupling, global state mutation, or a structural contract (such as raw string errors) that an ADR has replaced. The Sprout follows the ADR's contract; translate at the 1–3 line call site if the legacy caller still needs the old shape.
+1. **Do Not Imitate Structural Debt**: **Never** copy the legacy file's God-function coupling or global state mutation into the Sprout. The Sprout follows the ADR's contract; translate at the 1–3 line call site if the legacy caller still needs the old shape.
 2. **Sprout at the Seam**:
    * Write the new calculation, validation, or state-transition logic as a clean, self-contained function or small module (**the Sprout**) with deterministic inputs and outputs.
    * Modify the legacy monolith by only **1–3 lines** at the call site to invoke the Sprout.
    * Write behavioral tests directly against the Sprout's interface; verify the 1–3 line legacy wiring via runtime check (`Prove It Works`).
-   * A Sprout usually has exactly one production caller. That is expected: it is a deliberate seam chosen at the Agency Gate, so it is **exempt** from the Single-Caller Helper Ban and is not a Test-Induced Damage signal.
+   * A Sprout's single production caller is not a Test-Induced Damage signal.
 
 ## 5. Scrap & Re-Architect Circuit Breaker (熔斷退回信號)
 

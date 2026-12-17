@@ -267,7 +267,6 @@ func TestRunTrailIsCalledNotReimplemented(t *testing.T) {
 	mustContain(t, implement, "Exit `2` rejects the call: fix the arguments and rerun it.")
 	mustContain(t, implement, "Any other non-zero exit stops the run: exit `3` prints `needs_user=<reason>` first, so show it to the user and ask.")
 	mustContain(t, implement, "only after the user confirms does `init --fresh` archive that trail and start a new one")
-	mustContain(t, implement, "its output is never user approval")
 	for _, retired := range []string{"date -u", "is a bare token", "ts\tphase", "Strip tabs and newlines"} {
 		mustNotContain(t, implement, retired)
 	}
@@ -372,7 +371,6 @@ func TestFastExitAsksForEvidenceOnlyAffordances(t *testing.T) {
 // resumed run asks again.
 func TestCleanupRemovesOnlyApprovedWorktreesAndBranches(t *testing.T) {
 	implement := flat(t, "skills", "implement", "SKILL.md")
-	mustContain(t, implement, "Commits, creating, switching, or deleting branches, creating or removing git worktrees")
 	mustContain(t, section(t, implement, "2. **Get Approval for the Run Plan**", "3. **Shared Exploration**"), "the worktrees to remove and any branch to delete at Cleanup")
 	cleanup := section(t, implement, "8. **Cleanup**", "## Final Report")
 	mustContain(t, cleanup, "Remove only the worktrees the approved run plan lists (`git worktree remove` keeps each worktree's branch)")

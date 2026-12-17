@@ -13,7 +13,7 @@ Interview the user relentlessly until you reach a shared understanding: what is 
 
 Each node of the tree is exactly one of these. Only the third kind is a question.
 
-1. **Fact**: Finding _facts_ is your job, never the user's. When a frontier question needs a fact from the environment (filesystem, tools, etc.), find it yourself or dispatch a read-only sub-agent (`explorer` / `librarian`); don't ask the user for anything you could look up yourself. Use a provider-native subagent only when its background execution justifies the coordination cost; otherwise find the fact in the current session. Don't block on it: only the questions downstream of a running exploration wait for it; ask the rest of the frontier now. A fact you cannot reach from here goes under `Not yet specified`; ask the user for it once, only when they are the one source and this round depends on it.
+1. **Fact**: Finding _facts_ is your job, never the user's. When a frontier question needs a fact from the environment (filesystem, tools, etc.), find it yourself or dispatch a read-only sub-agent (`explorer` / `librarian`). Use a provider-native subagent only when its background execution justifies the coordination cost; otherwise find the fact in the current session. Don't block on it: only the questions downstream of a running exploration wait for it; ask the rest of the frontier now. A fact you cannot reach from here goes under `Not yet specified`; ask the user for it once, only when they are the one source and this round depends on it.
 2. **Goal**: what the user wants the whole thing to achieve ("the three sites use the same approach", "the method still holds on the full data"). Record it in the user's words; it is theirs and is not re-decided. It is not a check either: ask once what would show it is met.
 3. **Question (`❓`)**: a decision only the user can make: what shows a goal is met, a real trade-off, a one-way door, or a `⚡ Tension`. Put each to them and wait.
 4. **Default (`📌`)**: a decision with a clear recommended answer that is cheap to change later. Do not ask it. List it with one line of reason; it stands unless the user objects.
@@ -50,7 +50,7 @@ or, with no basis for one:
 
 ## Completion Criterion (Hard Gate)
 
-The session is done when the frontier is empty: every branch of the design tree visited, every fact looked up, every `⚡ Tension` resolved, every unknown named, nothing left silently assumed. A summary with more under `Not yet specified` than under decisions is complete when the work is of that kind. Then present a compact **Decision Summary** and **stop to wait for the user's explicit confirmation**:
+The session is done when the frontier is empty: every branch of the design tree visited, every fact looked up, every `⚡ Tension` resolved, every unknown named, nothing left silently assumed. A summary with more under `Not yet specified` than under decisions is complete when the work is of that kind. Then present a compact **Decision Summary**:
 
 * **Goals**: each in the user's words, with what shows it is met, or `Not yet specified`.
 * **Decided by you**: the answers the user gave.
@@ -58,4 +58,4 @@ The session is done when the frontier is empty: every branch of the design tree 
 * **Frozen Constraints** and **Out of Scope**.
 * **Not yet specified** and **Spike Prerequisites**: each with what will reveal it and what waits on it. The user decides each one when the facts are in.
 
-Do not act on it until the user confirms you have reached a shared understanding. End on the summary and one question: is it right? Do not propose a next step, offer to write a file, or name work you could start. A reply that only agrees ("yes", "take your recommendations") answers what was asked and nothing else: it does not pick between options you gave no recommendation for, and it is not approval to write files or run the work. A choice that first appears after the summary is a new round, shown as a `❓` or a `📌`, not something already decided. Never begin writing production code or publishing issues inside `grilling`.
+End on the summary and one question: is it right? Ask nothing else and offer no next step. A choice that first appears after the summary is a new round, shown as a `❓` or a `📌`.

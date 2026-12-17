@@ -770,10 +770,47 @@ func TestAgencyGateMenuHasOneCanonicalCopy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"tdd", "implement", "to-spec", "mcp-builder-go"} {
+	for _, name := range []string{"to-spec", "tidy"} {
 		skill := readFile(t, filepath.Join(skillsRoot, name, "SKILL.md"))
 		mustContain(t, skill, "use the `codebase-design` skill")
 		mustContain(t, skill, "Agency Gate Menu")
+	}
+}
+
+// The two conditions that open the Agency Gate are defined in one sentence in
+// the steering file only; a skill refers to the gate by name, so one target
+// cannot stop under one skill and pass under another.
+func TestAgencyGateConditionsUseOneDefinition(t *testing.T) {
+	repoRoot := filepath.Clean(filepath.Join("..", ".."))
+	const definition = "**Active Migration Conflict** (Project Law requires a pattern the target file or its tests do not follow) or **Legacy Monolith** (the target couples logic to I/O or global state and has no test seam)"
+	for _, path := range []string{"AGENTS.md", "CLAUDE.md"} {
+		mustContain(t, readFile(t, filepath.Join(repoRoot, path)), definition)
+	}
+
+	check := func(path string, keep bool) {
+		rest := readFile(t, path)
+		if keep {
+			rest = strings.ReplaceAll(rest, definition, "")
+		}
+		for _, opener := range []string{"**Active Migration Conflict** (", "**Legacy Monolith** (", "**Legacy Monolith (", "(**Active Migration Conflict**)", "(**Legacy Monolith**)"} {
+			if strings.Contains(rest, opener) {
+				t.Errorf("%s defines an Agency Gate condition (%q); the definition lives in AGENTS.md / CLAUDE.md", path, opener)
+			}
+		}
+	}
+	check(filepath.Join(repoRoot, "AGENTS.md"), true)
+	check(filepath.Join(repoRoot, "CLAUDE.md"), true)
+	err := filepath.WalkDir(filepath.Join(repoRoot, "skills"), func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if !entry.IsDir() && filepath.Ext(path) == ".md" {
+			check(path, false)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 }
 
