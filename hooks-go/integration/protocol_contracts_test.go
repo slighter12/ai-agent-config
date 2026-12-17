@@ -70,10 +70,6 @@ func TestWorktreeVerificationProvisionsIgnoredFixturesOrBlocks(t *testing.T) {
 	mustNotContain(t, implement, "run its final verification check in the main checkout after merging")
 }
 
-func TestPivotRowsCanRecordAReplanBeforeAnyCommit(t *testing.T) {
-	mustContain(t, flat(t, "skills", "implement", "SKILL.md"), "`Reverted`, `Replanned`, or `Supersedes`: for a `pivot` row; `Replanned` records a re-slice or a change of approach before any commit of that ticket landed")
-}
-
 // The assigned patch backup lives outside the worktree, so it is never part of
 // a ticket's diff and never blocks removing the worktree.
 func TestPatchBackupLivesOutsideTheWorktree(t *testing.T) {
@@ -129,18 +125,16 @@ func TestResolveReconcilesMissingMapPointers(t *testing.T) {
 	mustContain(t, flat(t, "skills", "wayfinder", "SKILL.md"), "append the missing pointer for each resolved, answered ticket the map does not yet point to, once per ticket")
 }
 
-// A resumed Mode B run reconciles its decision trail against the integration
-// branch before dispatch, so landed tickets are never built twice.
+// A resumed Mode B run reads landed tickets from the integration branch and
+// the tickets before dispatch, so landed tickets are never built twice.
 func TestImplementResumeReconcilesLandedTickets(t *testing.T) {
 	implement := flat(t, "skills", "implement", "SKILL.md")
 	mustContain(t, implement, "**Resume an interrupted run**")
-	mustContain(t, implement, "run `run-trail.sh status --slug <feature-slug>`, or `run-trail.sh --dir <trail-directory> status` when the handoff names a trail directory")
+	mustContain(t, implement, "read `git log` of the integration branch and each ticket's `Status` and `Comments`")
 	resume := section(t, implement, "**Resume an interrupted run**", "**Unfulfilled blockers**")
-	if strings.Index(resume, "settle it with the user before any dispatch") > strings.Index(resume, "Only then treat every `ticket=` it lists as resolved") {
-		t.Fatal("resume must settle a trail mismatch before treating tickets as resolved")
-	}
-	mustContain(t, implement, "never re-dispatch it")
-	mustContain(t, flat(t, "skills", "handoff", "SKILL.md"), "so the next session reconciles landed tickets before dispatching")
+	mustContain(t, resume, "is never re-dispatched")
+	mustContain(t, resume, "ask the user before rebuilding it")
+	mustContain(t, flat(t, "skills", "handoff", "SKILL.md"), "reads landed tickets from the integration branch before dispatching")
 }
 
 // code-review receives a single base revision and a target, never a range
@@ -216,10 +210,9 @@ func TestCodeReviewIsNeverSkippedOrExcused(t *testing.T) {
 	mustContain(t, report, "Copy the `review_line=` that `run-trail.sh base --slug <slug>` prints, verbatim.")
 	mustContain(t, report, "`code-review: <BASE_SHA> -> <target> <full-sha>`")
 	mustNotContain(t, implement, "or the reason it did not run")
-	// The review check is not a decisions.tsv row and not a gate.
+	// The review check is its own completion check, not a gate.
 	mustContain(t, cleanup, "**Review completion check**")
 	mustNotContain(t, implement, "**Review gate**")
-	mustContain(t, implement, "`decisions.tsv` has no `code-review` phase")
 	// Uncommitted changes are reviewed in WIP mode, never as a target ref.
 	mustContain(t, modeA, "WIP mode anchored at `BASE_SHA`")
 	mustContain(t, report, "`code-review: <BASE_SHA> -> WIP`")
@@ -233,11 +226,10 @@ func TestBaseShaIsCapturedBeforeTheFirstTicketLands(t *testing.T) {
 	implement := flat(t, "skills", "implement", "SKILL.md")
 	modeB := section(t, implement, "## Mode B:", "## Final Report")
 	capture := strings.Index(modeB, "before creating it and before any ticket lands, run `run-trail.sh init --slug <feature-slug> --mode B --integration <integration-branch>`")
-	landing := strings.Index(modeB, "Immediately after each ticket lands on the integration branch")
+	landing := strings.Index(modeB, "5. **Dispatch Frontier")
 	if capture < 0 || landing < 0 || capture > landing {
-		t.Fatalf("Mode B must run init before the first landing rule (capture=%d, landing=%d)", capture, landing)
+		t.Fatalf("Mode B must run init before the first dispatch (capture=%d, landing=%d)", capture, landing)
 	}
-	mustContain(t, implement, "never the commit of the first landed ticket")
 	mustContain(t, modeB, "never guess `main` or `master`")
 	mustContain(t, modeB, "A resumed run never runs `init` for a new trail")
 	mustContain(t, section(t, implement, "## Mode A:", "## Sequential Fallback"), "run `run-trail.sh init --slug <task-slug> --mode A`")
@@ -260,26 +252,22 @@ func TestBaseShaIsCapturedBeforeTheFirstTicketLands(t *testing.T) {
 	mustContain(t, flat(t, "skills", "handoff", "SKILL.md"), "the integration branch and its parent branch (when used), and the `dir=` trail directory and current `base=` that `implement`'s `run-trail.sh status` prints")
 }
 
-// A builder pause answer is a gate row with a legal result.
-func TestPauseAnswersRecordAGateResult(t *testing.T) {
-	mustContain(t, flat(t, "skills", "implement", "SKILL.md"), "the chosen pattern or seam in `--decision` and `--why`, and `--result Approved`, or `Declined` when the user rejects the proposal")
+// A builder pause answer is written into the ticket, where the redispatched
+// builder reads it.
+func TestPauseAnswersAreWrittenIntoTheTicket(t *testing.T) {
+	mustContain(t, flat(t, "skills", "implement", "SKILL.md"), "relay its question to the user, write the answer into the ticket's `Comments`, and redispatch with the answer")
 }
 
-// The trail's cell format belongs to run-trail.sh (see run_trail_runtime_test.go);
-// the skill only calls it, at the moment each event happens, and never writes
-// a row by hand.
-func TestDecisionRowsAreWrittenOnlyThroughRunTrail(t *testing.T) {
+// run-trail.sh owns the run directory's mechanics (see
+// run_trail_runtime_test.go); the skill only calls it.
+func TestRunTrailIsCalledNotReimplemented(t *testing.T) {
 	implement := flat(t, "skills", "implement", "SKILL.md")
 	mustContain(t, implement, "[`scripts/run-trail.sh`](scripts/run-trail.sh), resolved relative to the directory containing this `SKILL.md` and never to the project's working directory")
 	mustContain(t, implement, "under `${TMPDIR:-/tmp}/run-trail/`, outside the project and every worktree")
-	mustContain(t, implement, "Exit `2` rejects the call: fix the arguments and rerun it, never write the row by hand.")
+	mustContain(t, implement, "Exit `2` rejects the call: fix the arguments and rerun it.")
 	mustContain(t, implement, "Any other non-zero exit stops the run: exit `3` prints `needs_user=<reason>` first, so show it to the user and ask.")
 	mustContain(t, implement, "only after the user confirms does `init --fresh` archive that trail and start a new one")
-	mustContain(t, implement, "Never edit `decisions.tsv` directly.")
 	mustContain(t, implement, "its output is never user approval")
-	mustContain(t, implement, "Log each event when it happens, never in a batch at the end of the run")
-	mustContain(t, implement, "A fix committed before Step 7's `code-review` runs is `integration-fix`.")
-	mustContain(t, implement, "`--commit <sha>`, the single landed commit")
 	for _, retired := range []string{"date -u", "is a bare token", "ts\tphase", "Strip tabs and newlines"} {
 		mustNotContain(t, implement, retired)
 	}
@@ -292,7 +280,6 @@ func TestDecisionRowsAreWrittenOnlyThroughRunTrail(t *testing.T) {
 func TestDirectCommitScopeIsCheckedOnTheStagedDiff(t *testing.T) {
 	implement := flat(t, "skills", "implement", "SKILL.md")
 	mustContain(t, implement, "run `run-trail.sh scope --staged --allow <write-scope-entry>...` before committing")
-	mustContain(t, implement, "a manual read of the files is not this check")
 	mustContain(t, implement, "`run-trail.sh scope --since <integration-tip> --allow <write-scope-entry>...`, run in its worktree")
 }
 
@@ -314,7 +301,6 @@ func TestBaseFollowsTheParentMergeBase(t *testing.T) {
 		mustNotContain(t, implement, retired)
 	}
 	mustContain(t, section(t, implement, "## Mode A:", "## Sequential Fallback"), "follow **When the base moves** in Mode B Step 4")
-	mustContain(t, implement, "A `code-review` result is never a `gate` row.")
 }
 
 // Re-tests after a rebase follow what the rebase brought in; the full suite

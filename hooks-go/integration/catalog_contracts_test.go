@@ -646,7 +646,7 @@ func TestSkillsGateLoadsOnObservableConditions(t *testing.T) {
 	mustContain(t, read("codebase-design", "SKILL.md"), "When a Scrap Signal fired, the interface is exported across packages or modules, or the user asks for alternative designs")
 	implement := read("implement", "SKILL.md")
 	mustContain(t, implement, "When two or more frontier tickets touch the same module or file")
-	mustContain(t, implement, "Log each event when it happens")
+	mustContain(t, implement, "write it before the next dispatch into each affected ticket's `Comments`, or into the spec when it spans tickets")
 	mustNotContain(t, read("teach", "SKILL.md"), "well-populated")
 	mustNotContain(t, read("diagnosing-bugs", "SKILL.md"), "explicitly justified")
 	mustNotContain(t, read("improve-codebase-architecture", "SKILL.md"), "**Benefits**")
@@ -843,31 +843,28 @@ func TestAskMattRoutesByWhereTheWorkStands(t *testing.T) {
 	mustNotContain(t, router, "`/implement 01`")
 }
 
-// Mode B creates its decision trail with the integration branch and writes a
-// row at each merge, so the trail has a step that cannot be skipped silently.
-func TestImplementWritesTheDecisionTrailAtObservableSteps(t *testing.T) {
+// Mode B keeps no decision log: landed work is read from the integration
+// branch, user decisions live in the tickets and spec, and verdicts are
+// reported once.
+func TestImplementRecordsDecisionsInTicketsAndVerdictsInTheReport(t *testing.T) {
 	repoRoot := filepath.Clean(filepath.Join("..", ".."))
 	implement := readFile(t, filepath.Join(repoRoot, "skills", "implement", "SKILL.md"))
-	mustContain(t, implement, "**Create the Integration Branch and Its Decision Trail**")
-	mustContain(t, implement, "keeps the run's decision trail (`decisions.tsv`), review base, and run files under `${TMPDIR:-/tmp}/run-trail/`")
+	mustContain(t, implement, "**Create the Integration Branch**:")
+	mustContain(t, implement, "keeps the run's review base and run files under `${TMPDIR:-/tmp}/run-trail/`")
 	mustContain(t, implement, "The trail sits outside every worktree, so removing a worktree never removes it")
-	mustContain(t, implement, "Immediately after each ticket lands on the integration branch, whether by a worktree fast-forward merge or by a direct commit on the integration branch, log its row with the landed commit as `--commit`")
-	mustContain(t, implement, "`merge`: exactly one row per ticket, for the first fast-forward merge of that ticket's worktree branch, and for nothing else")
-	mustContain(t, implement, "A later fast-forward merge of a repair or wiring branch is `review-fix` or `integration-fix`, never `merge`.")
-	mustContain(t, implement, "`--result` takes exactly one of these values")
-	mustContain(t, implement, "`Supersedes` takes `--supersedes <ts>`")
-	mustContain(t, implement, "A `direct` commit passes the same gates as a worktree merge before its row is written")
+	mustContain(t, implement, "Builders and reviewers read decisions from the ticket and spec, never from this session's memory of the conversation.")
+	mustContain(t, implement, "A `direct` commit passes the same gates as a worktree merge:")
 	mustContain(t, implement, "builder commits on their isolated worktree branches")
 	mustContain(t, implement, "passing it the spec path")
 	mustContain(t, implement, "## Sequential Fallback (Worktrees Declined)")
 	mustContain(t, implement, "mark each built and verified child `Status: resolved` before starting the next")
 	mustContain(t, implement, "A builder pause is not a failed attempt")
-	mustContain(t, implement, "`direct`: a ticket committed straight onto the integration branch")
-	mustContain(t, implement, "`integration-fix`: wiring or repair committed on the integration branch after a ticket landed")
-	mustContain(t, implement, "`review-fix`: a commit from the `code-review` repair pass")
-	mustContain(t, implement, "one `merge` or `direct` row per landed ticket, as many `merge` rows as tickets landed through a worktree")
+	mustContain(t, implement, "confirm every ticket in the run has its commit on the integration branch; a ticket without one is reported as not landed, with the reason.")
+	mustContain(t, implement, "The Final Report gives one line per ticket: its landed commit and its verdict.")
 	mustNotContain(t, implement, "Right after each fast-forward merge")
-	mustContain(t, implement, "A Mode B run without these rows is not finished.")
+	for _, retired := range []string{"decisions.tsv", "run-trail.sh log", "`gate` row", "--supersedes"} {
+		mustNotContain(t, implement, retired)
+	}
 	mustNotContain(t, implement, "**Shared Exploration and Decision Trail**")
 }
 

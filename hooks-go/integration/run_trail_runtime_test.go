@@ -6,7 +6,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"testing"
 )
@@ -136,46 +135,24 @@ func outputValue(t *testing.T, out, key string) string {
 	return ""
 }
 
-func trailRows(t *testing.T, trail string) [][]string {
-	t.Helper()
-	lines := strings.Split(strings.TrimRight(readFile(t, trail), "\n"), "\n")
-	if lines[0] != "ts\tphase\tdecision\twhy\tevidence\tresult" {
-		t.Fatalf("trail header = %q", lines[0])
-	}
-	var rows [][]string
-	for _, line := range lines[1:] {
-		cells := strings.Split(line, "\t")
-		if len(cells) != 6 {
-			t.Fatalf("row has %d cells: %q", len(cells), line)
-		}
-		rows = append(rows, cells)
-	}
-	return rows
-}
-
-var trailTimestamp = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$`)
-
 // startModeB inits a Mode B trail on main and checks out the integration
 // branch, as implement Step 4 orders it.
-func (r *trailRepo) startModeB() (trail, capture string) {
+func (r *trailRepo) startModeB() (dir, capture string) {
 	r.t.Helper()
 	out := r.mustRun(0, "init", "--slug", "feat", "--mode", "B", "--integration", "feat/x")
 	r.git("checkout", "-q", "-b", "feat/x")
-	return outputValue(r.t, out, "trail"), outputValue(r.t, out, "capture")
+	return outputValue(r.t, out, "dir"), outputValue(r.t, out, "capture")
 }
 
 func (r *trailRepo) landTicket(id, file string) string {
 	r.t.Helper()
-	sha := r.commit(file, id+"\n", "ticket "+id)
-	r.mustRun(0, "log", "--slug", "feat", "--phase", "merge", "--ticket", id,
-		"--decision", "land "+id, "--why", "fast-forward", "--result", "Verified", "--commit", sha)
-	return sha
+	return r.commit(file, id+"\n", "ticket "+id)
 }
 func TestRunTrailInitCapturesTheBaseOutsideTheWorkingTree(t *testing.T) {
 	r := newTrailRepo(t)
 	head := r.git("rev-parse", "HEAD")
 	out := r.mustRun(0, "init", "--slug", "feat", "--mode", "B", "--integration", "feat/x")
-	trail := outputValue(t, out, "trail")
+	trail := outputValue(t, out, "dir")
 	if outputValue(t, out, "capture") != head || outputValue(t, out, "base") != head || outputValue(t, out, "parent") != "main" {
 		t.Fatalf("init captured the wrong base or parent:\n%s", out)
 	}
@@ -186,32 +163,28 @@ func TestRunTrailInitCapturesTheBaseOutsideTheWorkingTree(t *testing.T) {
 	if status := r.git("status", "--porcelain", "--untracked-files=all"); status != "" {
 		t.Fatalf("init left files in the working tree:\n%s", status)
 	}
-	rows := trailRows(t, trail)
-	if len(rows) != 1 || rows[0][1] != "gate" || rows[0][4] != "BASE_SHA="+head+" parent=main" || rows[0][5] != "Approved" || !trailTimestamp.MatchString(rows[0][0]) {
-		t.Fatalf("run-plan gate row = %q", rows)
-	}
 
-	t.Run("init is a no-op only while nothing happened since it ran", func(t *testing.T) {
+	t.Run("init is a no-op only while HEAD has not moved since it ran", func(t *testing.T) {
 		again := r.mustRun(0, "init", "--slug", "feat", "--mode", "B", "--integration", "feat/x")
 		mustContain(t, again, "exists=1")
-		if outputValue(t, again, "capture") != head || len(trailRows(t, trail)) != 1 {
+		if outputValue(t, again, "capture") != head {
 			t.Fatalf("a second init changed the trail:\n%s", again)
 		}
 		mustContain(t, r.mustRun(3, "init", "--slug", "feat", "--mode", "A"), "needs_user=trail-already-exists")
 	})
 
 	t.Run("a resumed session finds the trail with --dir", func(t *testing.T) {
-		out := r.mustRun(0, "--dir", filepath.Dir(trail)+"/", "status")
-		if outputValue(t, out, "capture") != head || outputValue(t, out, "dir") != filepath.Dir(trail) {
+		out := r.mustRun(0, "--dir", trail+"/", "status")
+		if outputValue(t, out, "capture") != head || outputValue(t, out, "dir") != trail {
 			t.Fatalf("status --dir read another trail:\n%s", out)
 		}
-		after := r.mustRun(0, "status", "--dir", filepath.Dir(trail))
-		if outputValue(t, after, "dir") != filepath.Dir(trail) {
+		after := r.mustRun(0, "status", "--dir", trail)
+		if outputValue(t, after, "dir") != trail {
 			t.Fatalf("status with --dir after the command read another trail:\n%s", after)
 		}
 		other := newTrailRepo(t)
-		other.mustRun(2, "--dir", filepath.Dir(trail), "status")
-		other.mustRun(2, "init", "--dir", filepath.Dir(trail), "--mode", "B", "--integration", "feat/x")
+		other.mustRun(2, "--dir", trail, "status")
+		other.mustRun(2, "init", "--dir", trail, "--mode", "B", "--integration", "feat/x")
 	})
 
 	t.Run("--fresh archives the old trail and captures the new HEAD", func(t *testing.T) {
@@ -225,7 +198,7 @@ func TestRunTrailInitCapturesTheBaseOutsideTheWorkingTree(t *testing.T) {
 		if outputValue(t, fresh, "capture") != moved {
 			t.Fatalf("--fresh kept the old capture:\n%s", fresh)
 		}
-		if old := trailRows(t, filepath.Join(archive, "decisions.tsv")); old[0][4] != "BASE_SHA="+head+" parent=main" {
+		if old := readFile(t, filepath.Join(archive, "state")); !strings.Contains(old, "capture="+head+"\n") {
 			t.Fatalf("--fresh lost the old trail: %q", old)
 		}
 	})
@@ -248,78 +221,6 @@ func TestRunTrailInitNeverGuessesTheParent(t *testing.T) {
 	on := newTrailRepo(t)
 	on.git("checkout", "-q", "-b", "feat/x")
 	mustContain(t, on.mustRun(3, "init", "--slug", "feat", "--mode", "B", "--integration", "feat/x"), "needs_user=parent-is-integration")
-}
-
-func TestRunTrailLogValidatesAndFormatsRows(t *testing.T) {
-	r := newTrailRepo(t)
-	trail, _ := r.startModeB()
-	land := r.commit("one.txt", "1\n", "ticket 01")
-
-	rejected := []struct {
-		name string
-		args []string
-	}{
-		{"unknown phase", []string{"--phase", "landing", "--result", "Verified", "--commit", land, "--ticket", "01"}},
-		{"result with a note", []string{"--phase", "merge", "--result", "Verified (3 tests)", "--commit", land, "--ticket", "01"}},
-		{"gate with a verdict", []string{"--phase", "gate", "--result", "Verified"}},
-		{"revision range", []string{"--phase", "merge", "--result", "Verified", "--commit", "HEAD~1...HEAD", "--ticket", "01"}},
-		{"unknown commit", []string{"--phase", "merge", "--result", "Verified", "--commit", "no-such-rev", "--ticket", "01"}},
-		{"merge without a ticket", []string{"--phase", "merge", "--result", "Verified", "--commit", land}},
-		{"landing without a commit", []string{"--phase", "integration-fix", "--result", "Verified", "--check", "go test => ok"}},
-		{"supersedes an unknown row", []string{"--phase", "pivot", "--result", "Supersedes", "--supersedes", "1999-01-01T00:00:00Z"}},
-		{"deferral on a verified row", []string{"--phase", "direct", "--result", "Verified", "--commit", land, "--ticket", "02", "--deferred-to", "05"}},
-	}
-	for _, tt := range rejected {
-		t.Run(tt.name, func(t *testing.T) {
-			r.mustRun(2, append([]string{"log", "--slug", "feat", "--decision", "d", "--why", "w"}, tt.args...)...)
-		})
-	}
-	if rows := trailRows(t, trail); len(rows) != 1 {
-		t.Fatalf("rejected calls wrote rows: %q", rows)
-	}
-
-	r.mustRun(0, "log", "--slug", "feat", "--phase", "merge", "--ticket", "01", "--decision", "land\t01\nnow",
-		"--why", "fast-forward", "--result", "Verified", "--commit", land[:7], "--check", "go test ./... => ok")
-	r.mustRun(0, "log", "--slug", "feat", "--phase", "direct", "--ticket", "02", "--decision", "batch", "--why", "w",
-		"--result", "Inconclusive", "--deferred-to", "05", "--commit", land)
-	rows := trailRows(t, trail)
-	if merge := rows[1]; merge[2] != "#01 land 01 now" || merge[4] != land+" go test ./... => ok" || merge[5] != "Verified" {
-		t.Fatalf("merge row cells = %q", merge)
-	}
-	if rows[2][5] != "Inconclusive (deferred to final integration ticket #05)" {
-		t.Fatalf("deferred row result = %q", rows[2][5])
-	}
-	r.mustRun(0, "log", "--slug", "feat", "--phase", "pivot", "--decision", "wrong row", "--why", "02 was not direct",
-		"--result", "Supersedes", "--supersedes", rows[2][0])
-	rows = trailRows(t, trail)
-	if rows[3][5] != "Supersedes "+rows[2][0] {
-		t.Fatalf("pivot row result = %q", rows[3][5])
-	}
-	seen := map[string]bool{}
-	for _, row := range rows {
-		if !trailTimestamp.MatchString(row[0]) || seen[row[0]] {
-			t.Fatalf("ts %q is malformed or repeated", row[0])
-		}
-		seen[row[0]] = true
-	}
-	// The superseded row no longer counts as a landed ticket.
-	status := r.mustRun(0, "status", "--slug", "feat")
-	mustContain(t, status, "ticket=01 phase=merge commit="+land)
-	mustNotContain(t, status, "ticket=02")
-	mustContain(t, status, "merge_rows=1")
-	mustContain(t, status, "direct_rows=0")
-}
-
-func TestRunTrailLockTimeoutAsksTheUser(t *testing.T) {
-	t.Parallel()
-	r := newTrailRepo(t)
-	trail, _ := r.startModeB()
-	if err := os.Mkdir(filepath.Join(filepath.Dir(trail), "lock"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	out := r.mustRun(3, "log", "--slug", "feat", "--phase", "gate", "--decision", "d", "--why", "w", "--result", "Approved")
-	mustContain(t, out, "needs_user=trail-locked")
-	mustContain(t, out, "never remove the lock yourself")
 }
 
 func TestRunTrailBaseIsTheParentMergeBaseInModeB(t *testing.T) {
