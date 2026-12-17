@@ -232,6 +232,8 @@ func TestDelegatingSkillsRetainProviderFallback(t *testing.T) {
 		mustNotContain(t, skill, "$code-review <fixed-point>")
 		mustContain(t, skill, "git diff <full-hex-commit>...HEAD")
 		mustContain(t, skill, "git diff --cached")
+		mustContain(t, skill, "give each pass to its own read-only `reviewer` sub-agent")
+		mustContain(t, skill, "only when that primitive is unavailable or the launch fails")
 		mustContain(t, wipInputs, "<full-hex-commit>")
 		mustContain(t, wipInputs, `"ls-files", "--others", "--exclude-standard", "-z"`)
 		mustContain(t, wipInputs, "NUL-delimited")
