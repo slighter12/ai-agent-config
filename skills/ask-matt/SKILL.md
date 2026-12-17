@@ -38,7 +38,7 @@ Ask these in order; the first one that applies picks the route.
 ## The Skills Along the Route
 
 1. **`/grill-with-docs` (or `/grill-me` outside a repo)**:
-   * Relentless design-tree interview with Entailment Pruning (no `A -> A' -> A''` repeats) and Cross-Branch Tension probing (`A x B` conflicts). Records domain terms in `GLOSSARY.md` and architectural constraints in `docs/adr/`.
+   * Relentless design-tree interview that asks only what the user must decide, lists the rest as defaults, never re-asks a settled point, and surfaces conflicts between answers as `⚡ Tension`. Records domain terms in `GLOSSARY.md` and architectural constraints in `docs/adr/`.
    * *Empirical detour*: If a question cannot be settled by talking, use `prototype` (for runnable UI/state experiments) or `research` (for primary-source doc/SDK investigation).
 2. **`/to-spec`**: synthesizes the **Spec (with Agreed Test Seams)** and the **Tracer-Bullet Ticket Graph (`Blocked by` + `Write scope`)** in a single pass.
 3. **`/implement` (Unified Builder)**: pass the target; `implement` picks the mode from it.
