@@ -646,7 +646,7 @@ func TestSkillsGateLoadsOnObservableConditions(t *testing.T) {
 	mustContain(t, read("codebase-design", "SKILL.md"), "When a Scrap Signal fired, the interface is exported across packages or modules, or the user asks for alternative designs")
 	implement := read("implement", "SKILL.md")
 	mustContain(t, implement, "When two or more frontier tickets touch the same module or file")
-	mustContain(t, implement, "write it before the next dispatch into each affected ticket's `Comments`, or into the spec when it spans tickets")
+	mustContain(t, implement, "find the level it touches and rework from there down before the next dispatch")
 	mustNotContain(t, read("teach", "SKILL.md"), "well-populated")
 	mustNotContain(t, read("diagnosing-bugs", "SKILL.md"), "explicitly justified")
 	mustNotContain(t, read("improve-codebase-architecture", "SKILL.md"), "**Benefits**")

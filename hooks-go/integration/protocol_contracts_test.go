@@ -363,9 +363,9 @@ func TestTicketsNameAFastCheckAndAFinalGate(t *testing.T) {
 // A Fast Exit still asks before adding an evidence-only dependency or
 // diagnostic surface.
 func TestFastExitAsksForEvidenceOnlyAffordances(t *testing.T) {
-	fastExit := section(t, flat(t, "skills", "to-spec", "SKILL.md"), "3. **Single-Slice Fast Exit", "## Step 1:")
+	fastExit := section(t, flat(t, "skills", "to-spec", "SKILL.md"), "3. **Size the Work**", "## Step 1:")
 	mustContain(t, fastExit, "Fast check / Final gate")
-	mustContain(t, fastExit, "ask for approval of any evidence-only dependency or diagnostic surface from Step 1")
+	mustContain(t, fastExit, "ask for approval of any evidence-only dependency or diagnostic surface, state explicitly that nothing will be published unless the user asks")
 }
 
 // Worktree removal and branch deletion follow the approved plan, and a
