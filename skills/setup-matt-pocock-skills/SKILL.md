@@ -14,6 +14,7 @@ Scaffold the per-repo configuration that the engineering skills assume:
 - **Issue tracker**: where issues live (GitHub by default; local markdown is also supported out of the box)
 - **Triage labels**: the strings used for the five canonical triage roles
 - **Domain docs**: where `GLOSSARY.md` and ADRs live, and the consumer rules for reading them
+- **Verification**: how a change is proven in a repo whose work is not application code
 
 This is a prompt-driven skill, not a deterministic script. Explore, resolve an
 exact tracker target, present what you found and the target in a draft, confirm
@@ -36,13 +37,14 @@ Look at the current repo to understand its starting state. Read whatever exists;
 - `docs/agents/`: does this skill's prior output already exist?
 - `.scratch/` — sign that a local-markdown issue tracker convention is already in use
 - Is the `triage` skill installed? (a `triage` skill folder alongside this one, or `triage` in your available skills.) This decides whether Section B runs at all.
+- What kind of work the repo holds: application code with a test suite, infrastructure definitions (manifests, infrastructure-as-code, pipelines), or experiment and training code (run records, baselines, notebooks). This decides whether Section D runs.
 - Monorepo signals — a `pnpm-workspace.yaml`, a `workspaces` field in `package.json`, or a populated `packages/*` with its own `src/`. Present only in a genuinely large multi-package repo; their absence means single-context, which is almost every repo.
 
 ### 2. Present findings and ask
 
 Summarise what's present and what's missing. Then take the sections in order. One section, one answer, then the next.
 
-Lead each section with the recommended answer so the user can accept it in a word. Give a one-line explainer only when the choice genuinely branches; skip the section entirely when exploration already settled it (Section B when `triage` isn't installed, Section C when there's no monorepo).
+Lead each section with the recommended answer so the user can accept it in a word. Give a one-line explainer only when the choice genuinely branches; skip the section entirely when exploration already settled it (Section B when `triage` isn't installed, Section C when there's no monorepo, Section D when the repo is application code with a test suite).
 
 **Section A: Issue tracker.**
 
@@ -83,6 +85,16 @@ The defaults are the five canonical roles, each label string equal to its name: 
 **Section C: Domain docs.** Default to **single-context** (one `GLOSSARY.md` + `docs/adr/` at the repo root). This fits almost every repo; write it without asking.
 
 Offer **multi-context** (a root `GLOSSARY-MAP.md` pointing to per-context `GLOSSARY.md` files) only when exploration found monorepo signals. Then confirm which layout they want.
+
+**Section D: Verification.** Skip this section when the repo is application code with a test suite: the skills' default, a test at an agreed seam, fits it.
+
+When exploration found infrastructure or experiment code, ask exactly one question, with the answer exploration suggests as the recommendation:
+
+> How is a change proven in this repo? (recommended: **[what exploration found, for example "a recorded run compared with the baseline under `runs/`" or "the rendered manifests passing the CI validation command"]**)
+
+> Explainer: Skills like `tdd`, `to-spec`, and `implement` default to proving a change with a test. Infrastructure and experiment work is usually proven another way: a rendered plan, a dry run, or a recorded run compared with a baseline. What you record here outranks that default.
+
+Record the answer in the `### Verification` sub-block, in the user's terms, together with whether tests are added only on request.
 
 ### 3. Confirm and edit
 
@@ -128,9 +140,13 @@ The block:
 ### Domain docs
 
 [one-line summary of layout: "single-context" or "multi-context"]. See `docs/agents/domain.md`.
+
+### Verification
+
+[what kind of work this repo holds and how a change is proven here]. [Whether tests are added only when the user asks.]
 ```
 
-Include the `### Triage labels` sub-block, and write `docs/agents/triage-labels.md`, only when `triage` is installed and Section B ran. When it isn't, both are omitted.
+Include the `### Triage labels` sub-block, and write `docs/agents/triage-labels.md`, only when `triage` is installed and Section B ran. When it isn't, both are omitted. Include the `### Verification` sub-block only when Section D ran.
 
 When Section B ran on GitHub or GitLab, list the tracker's labels through the confirmed selector, show the user each configured label it lacks, and create those labels (`gh label create` / `glab label create`, always with the recorded selector) only after the user approves that exact list. Creating labels is a hosted write: never infer the target from the cwd, and never create a label the draft did not show.
 
