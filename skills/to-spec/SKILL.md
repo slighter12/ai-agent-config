@@ -127,7 +127,7 @@ Publish according to `docs/agents/issue-tracker.md`:
   * Write one file per ticket under `.scratch/<feature-slug>/issues/<NN>-<slug>.md`, numbered in dependency order (blockers first), continuing after the highest number already in that `issues/` directory (from `01` only when it is empty) and never reusing a number, using the Local Ticket Template — one ticket per file, never a single combined file.
 * **Hosted Issue Tracker Mode (GitHub, GitLab, ...)**:
   * Publish the parent spec issue first. Do **not** apply `ready-for-agent` to the parent spec when child tickets exist, so AFK agents never grab the whole spec at once.
-  * Publish child tickets in dependency order (blockers first) so blocking edges reference real identifiers. Use the platform's native sub-issue and blocking relationships where they exist (for GitHub: `gh issue create -R <host/owner/repository> --parent <spec_id> --blocked-by <ids> --body-file <payload>`), and apply `ready-for-agent` to each child. Do NOT close or modify the parent spec's body or state.
+  * Publish child tickets in dependency order (blockers first) so blocking edges reference real identifiers. Make each child a child of the spec issue and record its blocking edges with the **Child ticket** and **Blocking** operations of `docs/agents/issue-tracker.md`, with the spec issue in place of the map and no `wayfinder:` label. Apply `ready-for-agent` to each child. Do NOT close or modify the parent spec's body or state.
   * Prefer a structured connector/API. If a CLI is the only available integration, create the hosted-text payload with a non-shell file API using a secure temporary-file primitive equivalent to `mkstemp`/`CreateTemp`: the primitive must provide atomic exclusive creation, an unpredictable name in the OS temporary directory, and mode `0600` at creation. Write through the returned file handle, close that handle before invoking the provider, and pass the path as a separate argument through a non-shell argument-array process API. Invoke the CLI through an argument-array process API, not a shell. Unlink the path in guaranteed cleanup after invocation, including failure paths. Never construct a predictable path, open it, then chmod it, and never follow or replace a symlink. Only the confirmed selector, fixed issue numbers/database IDs, configured labels, and payload-file path may be argument values; titles, bodies, comments, notes, and links stay in the payload file. If the CLI cannot safely accept every hosted-text field via a file/stdin input, use the structured API instead. Never use command substitution, string interpolation, or a generic heredoc.
 
 The Spec Template's rule against file paths and code snippets, with its prototype exception, applies to every template below, except inside `Write scope` and the `Fast check` / `Final gate` commands.
@@ -241,7 +241,7 @@ The end-to-end observable behavior this ticket makes work, from the caller/user 
 
 ## Parent
 
-A reference to the parent spec issue.
+The parent spec issue's title followed by its reference on the tracker.
 
 ## What to build
 
@@ -267,6 +267,6 @@ The end-to-end observable behavior this ticket makes work, from the caller/user 
 
 ## Blocked by
 
-- A reference to each blocking ticket, or "None — can start immediately".
+- A reference to each blocking ticket, or "None — can start immediately". Omit this section when blockers were set as native edges.
 
 </issue-template>

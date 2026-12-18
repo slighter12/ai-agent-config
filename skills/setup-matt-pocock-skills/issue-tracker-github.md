@@ -105,6 +105,10 @@ body are separate payload fields; the body must be a `0600` temporary payload
 file when a CLI fallback is used. Apply `ready-for-agent` only when the
 configured contract says to do so.
 
+When the tickets have a parent issue or blockers, link them with the **Child
+ticket** and **Blocking** operations below, with that parent in place of the
+map and no `wayfinder:` label.
+
 ## When a skill says “fetch the relevant ticket”
 
 Read fixed `ISSUE_NUMBER` through the structured API with the exact confirmed
