@@ -43,13 +43,13 @@ The local catalog vendors the promoted runtime artifacts under upstream `skills/
 - Local overlays: the Boundaries section (change-request gate, scope, the Hotfix and Agency Gate stops, structural contracts, no dependencies, uncommitted), Step 2 with its characterization-test question, the `why` and `codebase-design` pointers, the comment-keeping line in Step 1, and the `Verified` / `Not verified` / `Inconclusive` Report. Boundaries drops its performance line and its drive-by line because When NOT to use and principle 5 carry them.
 - `codebase-design` §3 places both principles under Subtract Before You Add and Laziness Protocol, and keeps two local lines below the upstream bullets: deleting dead paths and single-caller wrappers before adding a parameter, flag, or wrapper, and "Subtraction stops at meaning".
 
-`skills/step-back/` divergences from oh-my-opencode-slim `step-back` at `e0a5133` and pstack `principle-attack-the-premise` and `principle-redesign-from-first-principles` at `d457567`:
+`skills/step-back/` divergences from oh-my-opencode-slim `step-back` at `e0a5133` and pstack `principle-attack-the-premise` at `2f87c85` and `principle-redesign-from-first-principles` at `d457567`:
 
 - The slim prose is split around five local steps: its first paragraph is the intro, and its second frames step 5 with the four-line recommendation format.
 - Read-only overlays: "Then let them decide" becomes the local "Then stop and wait for the user's decision", "If the answer is yes, carry on with confidence" becomes "If the answer is yes, say so plainly, so the user can carry on with confidence", and step 3 runs the premise check only when a local read-only check can and reports it as `Verified`, `Not verified`, or `Inconclusive`.
 - Step 3's trigger adds "or when workarounds keep piling up", since a user-invoked step back can face a pile of workarounds rather than failed fixes.
-- Links to unported principles are dropped: "per [Build the Lever]" and "per [Fix Root Causes]" end at "Make the check rerunnable" and "ask the next "why"", and "per the [Laziness Protocol]" points to `codebase-design` §3. "This principle is distinct from [Redesign from First Principles]" becomes "This step is distinct from step 4, Redesign From First Principles".
-- Local additions: steps 1 and 2, the `diagnosing-bugs` pointer, the comparison of finishing versus switching, and the `codebase-design` pointer in step 4. Labels use `**Label**: text`.
+- Step 3 follows the shorter upstream body from `2f87c85`, which dropped the Why paragraph, the labels, the confirmed-premise branch, and the links to other principles. An old-against-new comparison on 2026-12-18 (24 runs, two fixtures, two models) showed no difference in whether the premise was named, tested before the next fix, or the failed fixes removed.
+- Local additions: steps 1 and 2, the `diagnosing-bugs` pointer, the comparison of finishing versus switching, and the `codebase-design` pointer in step 4.
 
 `skills/verify-app/` divergences from pstack `create-verification-skill` and `maintain-verification-skill` at `d457567`:
 
@@ -83,7 +83,7 @@ pstack `2f87c85` deleted `architect/references/design-red-flags.md`, so `skills/
 
 `skills/tdd/SKILL.md` keeps only the Attack the Premise trigger and points to the `diagnosing-bugs` skill for the method, so the method is not maintained in `tdd` as well.
 
-`skills/diagnosing-bugs/SKILL.md` Phase 3 carries pstack `principle-attack-the-premise` at `d457567` under its **Attack the premise.** lead-in, with the same divergences as `skills/step-back/` §3 except the step-back-only ones: the links to unported principles are dropped, "per the [Laziness Protocol]" points to `codebase-design` §3, the closing sentence that distinguishes it from Redesign from First Principles is dropped because this skill has no redesign step, and labels use `**Label**: text`. The trigger stays failed fixes only, without step-back's "or when workarounds keep piling up", because a diagnosis pile is fixes for one failing behavior.
+`skills/diagnosing-bugs/SKILL.md` Phase 3 carries pstack `principle-attack-the-premise` at `2f87c85` under its **Attack the premise.** lead-in, unchanged apart from that lead-in. The trigger stays failed fixes only, without step-back's "or when workarounds keep piling up", because a diagnosis pile is fixes for one failing behavior.
 
 The same rule covers these Matt skills, re-synced against the pinned `v1.3.1` commit. Overlays listed under "Intentional Local Divergences" and "Required overlays" below are not repeated here.
 
