@@ -275,15 +275,16 @@ func TestDelegatingSkillsRetainProviderFallback(t *testing.T) {
 			filepath.Join(repoRoot, "docs", "skill-routing-eval.md"),
 		} {
 			doc := readFile(t, path)
-			mustContain(t, doc, "`v1.3.1`")
-			mustContain(t, doc, "24fe0ef7737efae15c87225755e9f6f5965e4888")
+			mustContain(t, doc, "`v1.3.2`")
+			mustContain(t, doc, "61703f8f71d668e40369940cc95e0d758d02e67b")
 			mustContain(t, doc, "docs/captures/2026-08-08-matt-skills-v1.2.3-sync.md")
 			mustContain(t, doc, "physical startup directory")
 			mustContain(t, doc, "symlinked path components")
 		}
 		upstreamPin := readFile(t, filepath.Join(repoRoot, "skills", "UPSTREAM.md"))
-		mustContain(t, upstreamPin, "- Commit: `24fe0ef7737efae15c87225755e9f6f5965e4888`")
-		mustContain(t, upstreamPin, "- Package version: `1.3.1`")
+		mustContain(t, upstreamPin, "- Commit: `61703f8f71d668e40369940cc95e0d758d02e67b`")
+		mustContain(t, upstreamPin, "- Package version: `1.3.2`")
+		mustNotContain(t, upstreamPin, "- Commit: `24fe0ef7737efae15c87225755e9f6f5965e4888`")
 		mustNotContain(t, upstreamPin, "- Commit: `84fdeffd12f2ee307994d1eb6feb48173b6e0502`")
 
 		// The v1.2.3 sync capture remains the historical record of the superseded fixed point.

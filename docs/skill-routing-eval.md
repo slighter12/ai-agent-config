@@ -2,7 +2,7 @@
 
 This fixture checks the 33-skill catalog: 25 promoted upstream skills and eight local extensions. Run prompts in fresh provider sessions and record the selected skill, whether user-only instructions stayed out of model discovery, and whether side effects stayed inside the enclosing request. Invocation controls steer loading; authorization still comes from `AGENTS.md` and the request type.
 
-The upstream fixed point is explicit: the `v1.3.1` annotated tag peels to the pinned commit `24fe0ef7737efae15c87225755e9f6f5965e4888`. The superseded `v1.2.3` fixed point (tag `6acc160e4e0cd062dbbbd7a1b26ae92855edf07e`, pin `84fdeffd12f2ee307994d1eb6feb48173b6e0502`) is recorded in `docs/captures/2026-08-08-matt-skills-v1.2.3-sync.md`.
+The upstream fixed point is explicit: the pinned commit `61703f8f71d668e40369940cc95e0d758d02e67b` on `main`, which follows tag `v1.3.2`; the last wholesale re-sync was at `v1.3.1` (`24fe0ef7737efae15c87225755e9f6f5965e4888`). The superseded `v1.2.3` fixed point (tag `6acc160e4e0cd062dbbbd7a1b26ae92855edf07e`, pin `84fdeffd12f2ee307994d1eb6feb48173b6e0502`) is recorded in `docs/captures/2026-08-08-matt-skills-v1.2.3-sync.md`.
 
 ## Design Constraint: The 1–2 Skill Activation Budget
 
