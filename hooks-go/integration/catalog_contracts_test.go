@@ -902,10 +902,11 @@ func TestImplementRecordsDecisionsInTicketsAndVerdictsInTheReport(t *testing.T) 
 	mustContain(t, implement, "confirm every ticket in the run has its commit on the integration branch; a ticket without one is reported as not landed, with the reason.")
 	mustContain(t, implement, "The Final Report gives one line per ticket: its landed commit and its verdict.")
 	mustNotContain(t, implement, "Right after each fast-forward merge")
-	for _, retired := range []string{"decisions.tsv", "run-trail.sh log", "`gate` row", "--supersedes"} {
+	for _, retired := range []string{"decisions.tsv", "run-trail.sh log", "`gate` row", "`review-fix`", "--supersedes"} {
 		mustNotContain(t, implement, retired)
 	}
 	mustNotContain(t, implement, "**Shared Exploration and Decision Trail**")
+	mustContain(t, implement, "(with `--dir <trail-directory>` when a handoff names one, since another session's `$TMPDIR` can differ)")
 }
 
 // Reference files and callers point at the single source instead of
