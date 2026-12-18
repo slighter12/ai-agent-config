@@ -14,21 +14,21 @@ The local catalog vendors the promoted runtime artifacts under upstream `skills/
 
 ## Architectural influences
 
-* [`cursor/plugins/pstack`](https://github.com/cursor/plugins/tree/main/pstack/skills) (`@poteto` / Lauren Tan; read at `d457567332aa6989e753ea289f30ea2bfbc80bc0`; license `LICENSES/pstack-MIT.txt`; later commits reviewed through `eb4db2b` on 2026-10-22 with nothing adopted, since none touched these sources; `bf0c7cd` adopted on 2026-12-10 for `why`, `how`, `blast-radius`, and `PERF.md`; the `architect` change in `2f87c85` adopted on 2026-12-11): Agent-First Local Legibility, Boundary Discipline (Deterministic Core / Thin Effectful Shell), Task-Proportional Verification (`Prove It Works`), and 5 Layers of Correction.
+* [`cursor/plugins/pstack`](https://github.com/cursor/plugins/tree/main/pstack/skills) (`@poteto` / Lauren Tan; read at `d457567332aa6989e753ea289f30ea2bfbc80bc0`; license `LICENSES/pstack-MIT.txt`; later commits reviewed through `688d288` on 2026-12-18; `2f87c85`, which shortened the skill texts, is adopted as the sections below record; `bf0c7cd` adopted on 2026-12-10 for `why`, `how`, `blast-radius`, and `PERF.md`; the `architect` change in `2f87c85` adopted on 2026-12-11): Agent-First Local Legibility, Boundary Discipline (Deterministic Core / Thin Effectful Shell), Task-Proportional Verification (`Prove It Works`), and 5 Layers of Correction.
 * [`alvinunreal/oh-my-opencode-slim`](https://github.com/alvinunreal/oh-my-opencode-slim) (read at `e0a513368ff55b4ea7a25e148d75945c4d34a434`; license `LICENSES/oh-my-opencode-slim-MIT.txt`; later commits reviewed through `a598a26` on 2026-10-22 with nothing adopted, since `src/skills/` was unchanged): Lightweight role boundaries, Evidence Paths (`verification-planning`), and Surgical Changes.
 
 **Block-Level Verbatim Stitching**: a port or re-sync keeps each source block's exact wording and concrete examples inside its section. Edits are limited to the seams between sources and to the overlays this file lists (authorization and read-only gates, Single-Window dispatch, the `Verified` / `Not verified` / `Inconclusive` verdicts, `use the <name> skill` pointers, concrete triggers, and the local label format). Every other change is a divergence and is listed below its file. Paraphrasing a whole file in new words is not a port. Every file listed under "Files adapted from these sources" was first ported as a rewrite and is now re-synced under this rule.
 
-`skills/unslop/` divergences from pstack `unslop` and `technical-writing` at `d457567`:
+`skills/unslop/` divergences from pstack `unslop` and `technical-writing` at `2f87c85`:
 
 - Rules 13 (em dash), 14 (colon), and 17 (title case) and the `technical-writing` punctuation rules (semicolons, em dashes, slashes) are not adopted; the Boundaries section matches the document's own punctuation and heading case instead.
 - Rule 7 adds `seamless`, carried over from the redline `pr` used to hold.
 - Rule 16 judges a lead-in by whether it restates its line, not by its punctuation, so a colon label with new detail is fine.
+- Rule 26 keeps the qualifiers `2f87c85` dropped ("primitive as a noun", "harness as a metaphor", "surface as in "API surface"", "scaffolding as a metaphor", "ratchet as a metaphor"). Measured on 2026-12-18: with the bare words, a README sentence naming a test harness file lost the term in 2 of 4 runs; with the qualifiers, in 0 of 4.
 - Rule 26 exempts terms defined in `GLOSSARY.md` or used as identifiers.
-- Rule 28 appends the `technical-writing` "Vary the rhythm" sentences on one thought versus one length.
+- Rule 28 appends "Keep the long sentence that carries one thought", from the `technical-writing` "Vary the rhythm" rule.
 - Rule 33 keeps the document's established notation.
-- The pronoun rule replaces "when in doubt" with the observable condition "when a pronoun could point to two nouns" (concrete-trigger overlay).
-- Labels use `**Label**: text`; the frontmatter, Boundaries, Process, and the rule-number note are local, and `## Sentences` adopts seven `technical-writing` rules with their upstream wording.
+- The frontmatter, Boundaries, Process, and the rule-number note are local, and `### Sentences` adopts seven `technical-writing` rules with their upstream wording. The rule list follows the shorter `2f87c85` bodies, without group headings, labels, or examples; an old-against-new comparison on 2026-12-18 (24 runs, three documents, two models) left 1 and 0 listed patterns in the output and kept every identifier and number in both.
 
 `skills/why/` divergences from pstack `why` at `bf0c7cd`, which made the skill one file and deleted `why/references/`:
 
