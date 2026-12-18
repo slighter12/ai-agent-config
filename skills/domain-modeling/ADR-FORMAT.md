@@ -16,10 +16,13 @@ That's it. An ADR can be a single paragraph. The value is in recording *that* a 
 
 Include each section only under the condition on its own bullet. Most ADRs need none of them.
 
-- **Status** frontmatter (`proposed | accepted | deprecated | superseded by ADR-NNNN`) — only when the decision is proposed but not yet accepted, or replaces or deprecates an earlier ADR
 - **Considered Options**: only when the rejected alternatives are worth remembering
 - **Consequences**: only when non-obvious downstream effects need to be called out
 - **Brownfield / Migration Strategy** — only when the decision introduces a standard that existing code violates: name which path existing code takes — (a) Local minimal edit, (b) Sprout at the seam, (c) Characterization check + local tidy first, or (d) Migrate the touched module — and where that choice applies
+
+## When a decision changes
+
+The code says _what_ the app does, and stays the source of truth for it. An ADR adds _why_. When the code moves on from an ADR, write a new ADR for the new decision, list the old approach in its Considered Options ("we did this, and dropped it, because..."), and delete the old ADR. Git keeps it. Also delete any ADR that fails the bar below.
 
 ## Numbering
 

@@ -40,6 +40,8 @@ Before displaying or supplying any evidence to an agent, encode it in provider-n
 
 Whatever the user said is the fixed point — a commit SHA, branch name, tag, `main`, `HEAD~5`, etc. If they didn't specify one, ask for it. Resolve it with the argument-array `rev-parse --verify --end-of-options` procedure above before reviewing. Before going further, confirm the fixed point resolves and the diff is non-empty (no tracked change and no untracked candidate). A bad ref or empty diff should fail here, not inside the review passes.
 
+With a fixed point and nothing else, review everything since it: committed, uncommitted, and untracked changes, as a complete work-in-progress review. Review the committed range alone when the user asks for that or a caller names a target.
+
 For a committed range, capture the safe `git diff <full-hex-commit>...HEAD` (three-dot, against the merge-base). When the caller names a target branch or commit (for example `implement` naming its integration branch), resolve it with the same `^{commit}` procedure and diff `<full-hex-commit>...<target-full-hex>` instead; a `base...target` range string is never a fixed point. For a complete work-in-progress or named-target review, first read [`references/WIP_INPUTS.md`](references/WIP_INPUTS.md), then follow its interface, target-aware diff, safe discovery, skip, and batching contract. Untracked candidate reads must use that reference's stable repository-root dirfd and descriptor-relative no-follow protocol; a provider-neutral fallback that cannot provide the primitive must fail closed instead of reading by pathname. Invoke the workflow as `code-review <fixed-point> [-- <git-pathspec>...]`; the same pathspec applies to tracked and untracked inputs, but it is resolved and then replaced by the validated full-hex commit before Git review commands run.
 
 If the user asks only for staged or unstaged changes, use the safe `git diff --cached` or `git diff` form without scanning untracked files. Record the exact diff and discovery commands, and the safe `git log <full-hex-commit>..HEAD --oneline` when a fixed point applies.
@@ -57,7 +59,7 @@ Then state the change's intent in 2–3 sentences, drawn from the user's message
 
 ### 3. Identify standards
 
-Anything in the repo that documents how code should be written, such as `AGENTS.md`, `CLAUDE.md`, `CODING_STANDARDS.md`, `CONTRIBUTING.md`, `GLOSSARY.md`, and `docs/adr/` in the touched directories.
+Search the repo for every file that documents how code should be written, such as `AGENTS.md`, `CLAUDE.md`, `CODING_STANDARDS.md`, `CONTRIBUTING.md`, `GLOSSARY.md`, and `docs/adr/` in the touched directories. When `CODING_STANDARDS.md` or `CONTRIBUTING.md` exists, it must be on the list.
 
 On top of whatever the repo documents, the Standards axis always carries the **smell baseline** below: a fixed set of Fowler code smells (_Refactoring_, ch.3) that applies even when a repo documents nothing, plus this repository's architecture, test-suite, and local additions. Two rules bind it:
 

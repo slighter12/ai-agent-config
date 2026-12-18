@@ -12,6 +12,8 @@ metadata:
 
 Write a handoff document summarising the current conversation so a fresh agent can continue the work. Save to the temporary directory of the user's OS - not the current workspace: resolve it from `$TMPDIR`, falling back to `/tmp`, or `%TEMP%` on Windows. Name the file `handoff-<timestamp>-<slug>.md` and print its exact path so the user can pass it to the next session.
 
+Start the document with the date and time you wrote it, and tell the next agent that every claim was true then but may have moved on: check any state (branches, PRs, issues) before acting on it.
+
 Include a "suggested skills" section in the document, naming which skills the next agent should call the Skill tool for. Name a user-invoked skill as the `/command` the user runs.
 
 Do not duplicate content already captured in other artifacts (specs, plans, ADRs, issues, commits, diffs). Reference them by path or URL instead.
