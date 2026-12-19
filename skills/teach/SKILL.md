@@ -20,7 +20,6 @@ Treat the current directory as a teaching workspace. Workspace paths (`./lessons
 - `./learning-records/*.md`: A directory of learning records, which capture what the user has learned. These are loosely equivalent to architectural decision records in software development - they capture non-obvious lessons and key insights that may need to be revised later, or drive future sessions. These should be used to calculate the zone of proximal development. Before writing one, read [LEARNING-RECORD-FORMAT.md](./LEARNING-RECORD-FORMAT.md) for when to write it, how to number it, and its format.
 - `./lessons/*.html`: A directory of lessons. A **lesson** is a single, self-contained HTML output that teaches one tightly-scoped thing tied to the mission. This is the primary unit of teaching in this workspace.
 - `./assets/*`: Reusable **components** shared across lessons. See [Assets](#assets).
-- `GLOSSARY.md`: The workspace's canonical terms, once the topic has its own nomenclature. Before creating or editing it, read [GLOSSARY-FORMAT.md](./GLOSSARY-FORMAT.md).
 - `NOTES.md`: A scratchpad for you to jot down user preferences, or working notes.
 
 ## Philosophy
@@ -97,6 +96,8 @@ The user may specify an exact thing they want to learn. If they don't, figure ou
 Lessons should be designed around a skill the user is going to learn. The knowledge in the lesson should be only what's required to acquire that skill. You teach the knowledge first, then get the user to practice the skills via an interactive feedback loop.
 
 Knowledge should first be gathered from trusted resources. Use `RESOURCES.md` to keep track of them. Lessons should be littered with citations - links to external resources to back up any claim made. This increases the trustworthiness of the lesson.
+
+Only cite URLs you have opened this session.
 
 For acquiring knowledge, difficulty is the enemy. It eats working memory you need for understanding.
 

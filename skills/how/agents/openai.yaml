@@ -1,5 +1,5 @@
 interface:
   display_name: "How"
-  short_description: "Explain how a code path works, with file:line references"
+  short_description: "Explain how a subsystem or code path works"
 policy:
   allow_implicit_invocation: true

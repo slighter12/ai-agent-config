@@ -38,8 +38,8 @@ User-invoked skills load only after explicit invocation. Model-invoked skills ma
 | `grilling` | Interview by design-tree frontier rounds. | upstream |
 | `writing-for-agents` | Write predictable documents agents consume. | upstream |
 | `pr` | Format a PR body with summary, evidence, and merge danger. | upstream |
-| `how` | Explain how a code path works, with `file:line` references. | local extension |
-| `why` | Trace why code has its current shape from repository history, with tiered confidence. | local extension |
+| `how` | Explain how a subsystem or code path works. | local extension |
+| `why` | Trace why code has its current shape from repository history. | local extension |
 | `blast-radius` | Find what a change breaks beyond its diff and prove the fact it is safe because of. | local extension |
 | `verify-app` | Create or maintain a project-local skill that proves app behavior end to end. | local extension |
 | `tidy` | Simplify recent code or a named module without changing behavior, verifying each step. | local extension |

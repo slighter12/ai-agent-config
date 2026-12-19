@@ -40,6 +40,8 @@ Before displaying or supplying any evidence to an agent, encode it in provider-n
 
 Whatever the user said is the fixed point — a commit SHA, branch name, tag, `main`, `HEAD~5`, etc. If they didn't specify one, ask for it. Resolve it with the argument-array `rev-parse --verify --end-of-options` procedure above before reviewing. Before going further, confirm the fixed point resolves and the diff is non-empty (no tracked change and no untracked candidate). A bad ref or empty diff should fail here, not inside the review passes.
 
+With a fixed point and nothing else, review everything since it: committed, uncommitted, and untracked changes, as a complete work-in-progress review. Review the committed range alone when the user asks for that or a caller names a target.
+
 For a committed range, capture the safe `git diff <full-hex-commit>...HEAD` (three-dot, against the merge-base). When the caller names a target branch or commit (for example `implement` naming its integration branch), resolve it with the same `^{commit}` procedure and diff `<full-hex-commit>...<target-full-hex>` instead; a `base...target` range string is never a fixed point. For a complete work-in-progress or named-target review, first read [`references/WIP_INPUTS.md`](references/WIP_INPUTS.md), then follow its interface, target-aware diff, safe discovery, skip, and batching contract. Untracked candidate reads must use that reference's stable repository-root dirfd and descriptor-relative no-follow protocol; a provider-neutral fallback that cannot provide the primitive must fail closed instead of reading by pathname. Invoke the workflow as `code-review <fixed-point> [-- <git-pathspec>...]`; the same pathspec applies to tracked and untracked inputs, but it is resolved and then replaced by the validated full-hex commit before Git review commands run.
 
 If the user asks only for staged or unstaged changes, use the safe `git diff --cached` or `git diff` form without scanning untracked files. Record the exact diff and discovery commands, and the safe `git log <full-hex-commit>..HEAD --oneline` when a fixed point applies.
@@ -57,20 +59,20 @@ Then state the change's intent in 2–3 sentences, drawn from the user's message
 
 ### 3. Identify standards
 
-Anything in the repo that documents how code should be written, such as `AGENTS.md`, `CLAUDE.md`, `CODING_STANDARDS.md`, `CONTRIBUTING.md`, `GLOSSARY.md`, and `docs/adr/` in the touched directories.
+Search the repo for every file that documents how code should be written, such as `AGENTS.md`, `CLAUDE.md`, `CODING_STANDARDS.md`, `CONTRIBUTING.md`, `GLOSSARY.md`, and `docs/adr/` in the touched directories. When `CODING_STANDARDS.md` or `CONTRIBUTING.md` exists, it must be on the list.
 
 On top of whatever the repo documents, the Standards axis always carries the **smell baseline** below: a fixed set of Fowler code smells (_Refactoring_, ch.3) that applies even when a repo documents nothing, plus this repository's architecture, test-suite, and local additions. Two rules bind it:
 
-- **The repo overrides.** A documented repo standard always wins; where it endorses something the baseline would flag, suppress the smell.
+- **The repo overrides.** Where a documented repo standard endorses something the baseline would flag, suppress the smell.
 - **Always a judgement call.** Each smell is a labelled heuristic ("possible Feature Envy"), never a hard violation. Like any standard here, skip anything tooling already enforces.
 
 Each smell reads *what it is* → *how to fix*; match it against the diff.
 
 **Architecture & seam smells**
 
-- **Single-Caller Test Helper**: an internal step split out of an already-testable module into a function with only 1 production caller solely so a test can import it. → inline it and test through the caller's seam. Do not flag a **Brownfield Sprout** (a function/module chosen at the Agency Gate to isolate new logic from an untestable legacy monolith), even with one caller.
-- **Local Style Clash**: a second cosmetic convention (naming, formatting, file layout) inside an existing file. Structural contracts (error types, state transitions, I/O seams) follow Project Law instead: flag code that copies a legacy structural pattern an ADR has replaced, unless the spec records Agency Gate option (a) Local minimal edit.
-- **Design Red Flags**: when the diff adds or changes a module, an exported function or type, or stored state, use the `codebase-design` skill and read its `DESIGN-RED-FLAGS.md` before writing the Standards report. Screen the change against every flag there (Shallow Module, Information Leakage, Temporal Decomposition, Pass-Through Method, Split Ownership, Two Ways to Do One Task, Importable Internals, Hand-Synced List) and cite the reference's criteria and fix in each finding. Two Ways to Do One Task is not a finding when the spec records an Agency Gate deferral.
+- **Single-Caller Test Helper**: a breach of the Single-Caller Helper Ban (a Sprout chosen at the Agency Gate is exempt). → inline it and test through the caller's seam.
+- **Local Style Clash**: a second cosmetic convention (naming, formatting, file layout) inside an existing file. Also flag code that copies a legacy structural pattern an ADR has replaced, unless the spec records Agency Gate option (a) Local minimal edit.
+- **Design Red Flags**: when the diff adds or changes a module, an exported function or type, or stored state, check that each piece of state has one owner, each task has one way to do it, and callers need to know least. Internals are hidden so the wrong import fails, hand-synced lists are replaced with one source of truth, and layers that only forward are collapsed. A second way to do one task is not a finding when the spec records an Agency Gate deferral.
 
 **Test suite smells**
 
@@ -102,12 +104,12 @@ Each smell reads *what it is* → *how to fix*; match it against the diff.
 
 ### 4. Run required passes
 
-Run every required axis independently. Use provider-native sub-agents in parallel when their isolation or parallelism justifies the coordination cost; otherwise run the same passes sequentially in the current session. For WIP batches, give every batch to each required axis, and add a separate read-only Security pass when the conditional Security mode is triggered. Keep each pass's inputs and findings separate.
+Run every required axis independently. When a provider-native sub-agent primitive is available, give each pass to its own read-only `reviewer` sub-agent, in parallel and in the foreground. Run the same passes sequentially in the current session only when that primitive is unavailable or the launch fails. For WIP batches, give every batch to each required axis, and add a separate read-only Security pass when the conditional Security mode is triggered. Keep each pass's inputs and findings separate.
 
-**Standards pass prompt** should include the diff command, commit list, safe contents, and bounded skipped-candidate manifest or discovery summary; the list of standards-source files you found in step 3; and, when the pass runs in a sub-agent, the smell baseline from step 3 pasted in full (the sub-agent has no other access to it). The brief: "Report, per file/hunk where relevant, (a) every place the diff violates a documented standard: cite the standard (file + the rule); and (b) any baseline smell you spot: name it and quote the hunk. Distinguish hard violations from judgement calls: documented-standard breaches can be hard, but baseline smells are always judgement calls, and a documented repo standard overrides the baseline. Skip anything tooling enforces. Under 400 words." Each finding is one entry: `[File:Line] Severity (Hard Violation | Judgement Call) — Issue & Concrete Fix`.
+**Standards pass prompt** should include the diff command, commit list, safe contents, and bounded skipped-candidate manifest or discovery summary; the list of standards-source files you found in step 3; and, when the pass runs in a sub-agent, the smell baseline from step 3 pasted in full (the sub-agent has no other access to it). The brief: "Report, per file/hunk where relevant, (a) every place the diff violates a documented standard: cite the standard (file + the rule); and (b) any baseline smell you spot: name it and quote the hunk. Distinguish hard violations from judgement calls: documented-standard breaches can be hard, but baseline smells are always judgement calls, and a documented repo standard overrides the baseline. Skip anything tooling enforces." Each finding is one entry: `[File:Line] Severity (Hard Violation | Judgement Call) — Issue & Concrete Fix`.
 Prefer a finding that deletes complexity (a behavior-preserving restructuring that removes branches, helpers, or layers) over one that only rearranges it.
 
-**Spec pass prompt** should include the same diff inputs and the path or fetched contents of the spec. The brief: "Report: (a) requirements the spec asked for that are missing or partial; (b) behaviour in the diff that wasn't asked for (scope creep); (c) requirements that look implemented but where the implementation looks wrong. Quote the spec line for each finding. Under 400 words."
+**Spec pass prompt** should include the same diff inputs and the path or fetched contents of the spec. The brief: "Report: (a) requirements the spec asked for that are missing or partial; (b) behaviour in the diff that wasn't asked for (scope creep); (c) requirements that look implemented but where the implementation looks wrong. Quote the spec line for each finding."
 
 If the spec is missing, skip the Spec pass and note this in the final report.
 

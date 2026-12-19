@@ -38,7 +38,7 @@ Ask these in order; the first one that applies picks the route.
 ## The Skills Along the Route
 
 1. **`/grill-with-docs` (or `/grill-me` outside a repo)**:
-   * Relentless design-tree interview with Entailment Pruning (no `A -> A' -> A''` repeats) and Cross-Branch Tension probing (`A x B` conflicts). Records domain terms in `GLOSSARY.md` and architectural constraints in `docs/adr/`.
+   * Relentless design-tree interview that asks only what the user must decide, lists the rest as defaults, never re-asks a settled point, and surfaces conflicts between answers as `⚡ Tension`. Records domain terms in `GLOSSARY.md` and architectural constraints in `docs/adr/`.
    * *Empirical detour*: If a question cannot be settled by talking, use `prototype` (for runnable UI/state experiments) or `research` (for primary-source doc/SDK investigation).
 2. **`/to-spec`**: synthesizes the **Spec (with Agreed Test Seams)** and the **Tracer-Bullet Ticket Graph (`Blocked by` + `Write scope`)** in a single pass.
 3. **`/implement` (Unified Builder)**: pass the target; `implement` picks the mode from it.
@@ -55,7 +55,7 @@ Ask these in order; the first one that applies picks the route.
 * **Hard bug or performance regression**: `diagnosing-bugs` -> `/retro`
 * **Urgent fix with a known cause**: `/implement` directly, stating that it is a hotfix.
 * **Spike or throwaway experiment**: `prototype`
-* **Before changing unfamiliar code**: `how` (what it does and where it lives), then `why` (why it is shaped this way, ending in Preserve / Change / Avoid / Risk). Use `research` instead for external docs, SDKs, or specs.
+* **Before changing unfamiliar code**: `how` (what it does and where it lives), then `why` (why it is shaped this way, from its history). Use `research` instead for external docs, SDKs, or specs.
 * **Risky or untrusted change before merge**: `blast-radius` (breakage beyond the diff, with the safety fact proven), alongside `code-review` for standards and spec.
 * **No scripted way to prove app behavior**: `verify-app` (create or maintain a project-local verification skill).
 * **Green but heavier than needed**: `tidy` (behavior-preserving simplification of the recent diff or a named module).
@@ -65,7 +65,7 @@ Ask these in order; the first one that applies picks the route.
 
 ### Context hygiene
 
-Keep steps 1–2 in **one unbroken context window** (don't compact or clear until after `/to-spec` has written the tickets) so the grilling, spec, and tickets all build on the same thinking. Each `/implement` run then starts fresh, working from the ticket or spec. Run `/retro` in the session it's looking back on, before you clear; after clearing, point it at that session's log instead.
+Keep steps 1–2 in **one unbroken context window** (don't compact or clear until after `/to-spec` has written the tickets) so the grilling, spec, and tickets all build on the same thinking. Each `/implement` run then starts fresh, working from the ticket and its spec. Run `/retro` in the session it's looking back on, before you clear; after clearing, point it at that session's log instead.
 
 The limit on this is the **[smart zone](https://www.aihero.dev/ai-coding-dictionary/smart-zone)**: the part of the window (roughly the first half) within which the model still reasons sharply. If a session approaches it before `/to-spec` has written the tickets, don't push on degraded; `/compact` at the nearest phase boundary and carry on (see Phase Boundaries).
 
