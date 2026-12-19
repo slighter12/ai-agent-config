@@ -27,7 +27,7 @@ Across Claude Code, Codex CLI, and OpenCode, the runtime injects only `name` and
 | `"Grill me on this caching design"` / `"Help me think through X"` | `grilling` (or `/grill-with-docs`) | Sorts each node into fact, goal, question, default, or `Not yet specified`; contains the no-paraphrase rule, `⚡ Tension` probing, and the Spike tag internally. |
 | `"Turn our discussion into a spec and tickets"` / `"/to-spec"` | `to-spec` | Produces both the agreed test seams/contract and the tracer-bullet ticket graph in one pass. |
 | `"How should we structure this module boundary?"` | `codebase-design` | Contains Deep Module rules, Agent-First Local Legibility, Sprout pattern, and Scrap circuit breaker. |
-| `"Fix this calculation bug test-first"` / `"/tdd"` | `tdd` | Contains Pre-Flight Gate, Copy-Neighbor vs. Sprout check, mechanical test redlines, and Post-Green Pruning. |
+| `"Fix this calculation bug test-first"` / `"/tdd"` | `tdd` | Contains Copy-Neighbor vs. Sprout check, mechanical test redlines, and Post-Green Pruning. |
 | `"Implement ticket 02"` or `"Implement the full spec"` | `implement` | Dispatches Mode A (single slice) or Mode B (parallel worktree graph) and invokes `tdd` + bounded `code-review`. |
 | `"Review my branch against main"` | `code-review` | Runs Standards + Spec axes including Fowler smells and test-hygiene checks. |
 | `"Write the PR description"` | `pr` | Formats Visual Summary, Before/After Evidence, and Merge Danger (One-way vs. Two-way door). |

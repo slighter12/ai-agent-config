@@ -60,9 +60,9 @@ Rule numbers match pstack's `unslop` so later syncs can compare; a gap is a rule
 These come from pstack's `technical-writing`.
 
 - Write the real symbol, file, flag, or command name, not a synonym or a description of it.
-- Put the condition before the instruction.
+- Put the condition before the instruction and the common case first.
 - Write procedures as direct commands, never as narration and never in the passive.
 - Keep words like "only" and "not" next to the word they change.
 - Make every "it", "they", and "this" point at one obvious thing. Never use "this" or "which" to point at a whole clause.
-- Don't drop verbs.
+- Don't drop verbs, or the small words that show structure, such as "that".
 - Have a view in explanation. Keep reference dry.

@@ -790,9 +790,9 @@ func TestAgencyGateConditionsUseOneDefinition(t *testing.T) {
 		mustContain(t, readFile(t, filepath.Join(repoRoot, path)), definition)
 	}
 
-	check := func(path string, keep bool) {
+	check := func(path string, canonical bool) {
 		rest := readFile(t, path)
-		if keep {
+		if canonical {
 			rest = strings.ReplaceAll(rest, definition, "")
 		}
 		for _, opener := range []string{"**Active Migration Conflict** (", "**Legacy Monolith** (", "**Legacy Monolith (", "(**Active Migration Conflict**)", "(**Legacy Monolith**)"} {

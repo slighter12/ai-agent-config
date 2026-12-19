@@ -137,16 +137,11 @@ func outputValue(t *testing.T, out, key string) string {
 
 // startModeB inits a Mode B trail on main and checks out the integration
 // branch, as implement Step 4 orders it.
-func (r *trailRepo) startModeB() (dir, capture string) {
+func (r *trailRepo) startModeB() (capture string) {
 	r.t.Helper()
 	out := r.mustRun(0, "init", "--slug", "feat", "--mode", "B", "--integration", "feat/x")
 	r.git("checkout", "-q", "-b", "feat/x")
-	return outputValue(r.t, out, "dir"), outputValue(r.t, out, "capture")
-}
-
-func (r *trailRepo) landTicket(id, file string) string {
-	r.t.Helper()
-	return r.commit(file, id+"\n", "ticket "+id)
+	return outputValue(r.t, out, "capture")
 }
 func TestRunTrailInitCapturesTheBaseOutsideTheWorkingTree(t *testing.T) {
 	r := newTrailRepo(t)
@@ -225,8 +220,8 @@ func TestRunTrailInitNeverGuessesTheParent(t *testing.T) {
 
 func TestRunTrailBaseIsTheParentMergeBaseInModeB(t *testing.T) {
 	r := newTrailRepo(t)
-	_, capture := r.startModeB()
-	r.landTicket("01", "one.txt")
+	capture := r.startModeB()
+	r.commit("one.txt", "01\n", "ticket 01")
 	r.git("checkout", "-q", "main")
 	upstream := r.commit("upstream.txt", "u\n", "upstream")
 	r.git("checkout", "-q", "feat/x")

@@ -1,12 +1,12 @@
 #!/bin/sh
 # run-trail.sh: the review base and run files of one implement run.
 #
-# The run directory lives in ${TMPDIR:-/tmp}/run-trail/<repo-key>/<slug>/, outside the
+# The trail lives in ${TMPDIR:-/tmp}/run-trail/<repo-key>/<slug>/, outside the
 # project and every worktree. Output is key=value lines on stdout.
 # Exit codes: 0 ok; 2 rejected call (stderr says why); 3 needs the user (the
 # first stdout line is needs_user=<reason>); 1 unexpected git or system failure.
 #
-# The script reads git state and writes only its own run directory: it never
+# The script reads git state and writes only its own trail directory: it never
 # commits, merges, rebases, or deletes anything.
 
 set -euf

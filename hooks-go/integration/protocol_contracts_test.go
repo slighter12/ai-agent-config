@@ -226,9 +226,9 @@ func TestBaseShaIsCapturedBeforeTheFirstTicketLands(t *testing.T) {
 	implement := flat(t, "skills", "implement", "SKILL.md")
 	modeB := section(t, implement, "## Mode B:", "## Final Report")
 	capture := strings.Index(modeB, "before creating it and before any ticket lands, run `run-trail.sh init --slug <feature-slug> --mode B --integration <integration-branch>`")
-	landing := strings.Index(modeB, "5. **Dispatch Frontier")
-	if capture < 0 || landing < 0 || capture > landing {
-		t.Fatalf("Mode B must run init before the first dispatch (capture=%d, landing=%d)", capture, landing)
+	dispatch := strings.Index(modeB, "5. **Dispatch Frontier")
+	if capture < 0 || dispatch < 0 || capture > dispatch {
+		t.Fatalf("Mode B must run init before the first dispatch (capture=%d, dispatch=%d)", capture, dispatch)
 	}
 	mustContain(t, modeB, "never guess `main` or `master`")
 	mustContain(t, modeB, "A resumed run never runs `init` for a new trail")
