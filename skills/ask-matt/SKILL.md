@@ -57,6 +57,7 @@ Ask these in order; the first one that applies picks the route.
 * **Spike or throwaway experiment**: `prototype`
 * **Before changing unfamiliar code**: `how` (what it does and where it lives), then `why` (why it is shaped this way, ending in Preserve / Change / Avoid / Risk). Use `research` instead for external docs, SDKs, or specs.
 * **Risky or untrusted change before merge**: `blast-radius` (breakage beyond the diff, with the safety fact proven), alongside `code-review` for standards and spec.
+* **Risky concurrent or multi-step flow to audit for ordering bugs**: `/interleaving-audit` (read-only audit for overlapping runs, crashes, and read-check-write races).
 * **No scripted way to prove app behavior**: `verify-app` (create or maintain a project-local verification skill).
 * **Green but heavier than needed**: `tidy` (behavior-preserving simplification of the recent diff or a named module).
 * **Prose before it ships** (README, docs, commit message, PR body): `unslop`.

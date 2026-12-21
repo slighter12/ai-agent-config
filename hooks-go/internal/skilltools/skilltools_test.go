@@ -244,7 +244,7 @@ func TestValidateSkillsAcceptsRepositoryCatalog(t *testing.T) {
 	if !valid {
 		t.Fatalf("expected repository catalog to be valid:\n%s", message)
 	}
-	mustContain(t, message, "33 skills (17 model, 16 user)")
+	mustContain(t, message, "34 skills (17 model, 17 user)")
 	mustContain(t, message, "repo model name/description contribution characters")
 }
 
