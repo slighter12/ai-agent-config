@@ -31,7 +31,7 @@ A node's kind follows from what is known now, not from when you first sorted it.
 ## Round Format
 
 * Use plain outcome language in titles and options unless the user already introduced specific implementation jargon.
-* Word every question so replying `"yes"` accepts your `➡️` recommendation.
+* When giving a recommendation, word the question so replying `"yes"` accepts your `➡️` recommendation.
 * A recommendation is a judgment, not a validation. When a user-proposed scope item or abstraction does not earn its complexity, recommend against it candidly; agreement is not the default.
 * When referring back to an earlier question, include its short topic label with the number (`Q2 (token expiry policy)`), never a bare `Q2`.
 
@@ -58,4 +58,4 @@ The session is done when the frontier is empty: every branch of the design tree 
 * **Frozen Constraints** and **Out of Scope**.
 * **Not yet specified** and **Spike Prerequisites**: each with what will reveal it and what waits on it. The user decides each one when the facts are in.
 
-End on the summary and one question: is it right? Ask nothing else and offer no next step. A choice that first appears after the summary is a new round, shown as a `❓` or a `📌`.
+End on the summary and one question: is it right? Ask nothing else and offer no next step. Confirming the summary confirms shared understanding only; it does not authorize editing code or publishing issues. A choice that first appears after the summary is a new round, shown as a `❓` or a `📌`.

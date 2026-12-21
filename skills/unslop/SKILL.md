@@ -63,6 +63,6 @@ These come from pstack's `technical-writing`.
 - Put the condition before the instruction and the common case first.
 - Write procedures as direct commands, never as narration and never in the passive.
 - Keep words like "only" and "not" next to the word they change.
-- Make every "it", "they", and "this" point at one obvious thing. Never use "this" or "which" to point at a whole clause.
+- Make every "it", "they", and "this" point at one obvious thing. Repeat the noun when a pronoun could point to two nouns. Never use "this" or "which" to point at a whole clause.
 - Don't drop verbs, or the small words that show structure, such as "that".
 - Have a view in explanation. Keep reference dry.

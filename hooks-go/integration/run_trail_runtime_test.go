@@ -147,13 +147,13 @@ func TestRunTrailInitCapturesTheBaseOutsideTheWorkingTree(t *testing.T) {
 	r := newTrailRepo(t)
 	head := r.git("rev-parse", "HEAD")
 	out := r.mustRun(0, "init", "--slug", "feat", "--mode", "B", "--integration", "feat/x")
-	trail := outputValue(t, out, "dir")
+	dir := outputValue(t, out, "dir")
 	if outputValue(t, out, "capture") != head || outputValue(t, out, "base") != head || outputValue(t, out, "parent") != "main" {
 		t.Fatalf("init captured the wrong base or parent:\n%s", out)
 	}
-	if !strings.HasPrefix(trail, physicalPath(t, r.tmp)+string(filepath.Separator)+"run-trail"+string(filepath.Separator)) &&
-		!strings.HasPrefix(trail, r.tmp+string(filepath.Separator)+"run-trail"+string(filepath.Separator)) {
-		t.Fatalf("trail %s is not under TMPDIR %s", trail, r.tmp)
+	if !strings.HasPrefix(dir, physicalPath(t, r.tmp)+string(filepath.Separator)+"run-trail"+string(filepath.Separator)) &&
+		!strings.HasPrefix(dir, r.tmp+string(filepath.Separator)+"run-trail"+string(filepath.Separator)) {
+		t.Fatalf("trail dir %s is not under TMPDIR %s", dir, r.tmp)
 	}
 	if status := r.git("status", "--porcelain", "--untracked-files=all"); status != "" {
 		t.Fatalf("init left files in the working tree:\n%s", status)
@@ -169,17 +169,17 @@ func TestRunTrailInitCapturesTheBaseOutsideTheWorkingTree(t *testing.T) {
 	})
 
 	t.Run("a resumed session finds the trail with --dir", func(t *testing.T) {
-		out := r.mustRun(0, "--dir", trail+"/", "status")
-		if outputValue(t, out, "capture") != head || outputValue(t, out, "dir") != trail {
+		out := r.mustRun(0, "--dir", dir+"/", "status")
+		if outputValue(t, out, "capture") != head || outputValue(t, out, "dir") != dir {
 			t.Fatalf("status --dir read another trail:\n%s", out)
 		}
-		after := r.mustRun(0, "status", "--dir", trail)
-		if outputValue(t, after, "dir") != trail {
+		after := r.mustRun(0, "status", "--dir", dir)
+		if outputValue(t, after, "dir") != dir {
 			t.Fatalf("status with --dir after the command read another trail:\n%s", after)
 		}
 		other := newTrailRepo(t)
-		other.mustRun(2, "--dir", trail, "status")
-		other.mustRun(2, "init", "--dir", trail, "--mode", "B", "--integration", "feat/x")
+		other.mustRun(2, "--dir", dir, "status")
+		other.mustRun(2, "init", "--dir", dir, "--mode", "B", "--integration", "feat/x")
 	})
 
 	t.Run("--fresh archives the old trail and captures the new HEAD", func(t *testing.T) {

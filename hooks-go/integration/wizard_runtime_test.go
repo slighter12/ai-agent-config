@@ -755,3 +755,62 @@ func physicalPath(t *testing.T, path string) string {
 	}
 	return physical
 }
+
+func TestWizardTemplateSyntaxAndAnsiColorFallback(t *testing.T) {
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("bash is required for wizard runtime test")
+	}
+	repoRoot := filepath.Clean(filepath.Join("..", ".."))
+	templatePath := filepath.Join(repoRoot, "skills", "wizard", "template.sh")
+
+	syntax := exec.Command(bash, "-n", templatePath)
+	if out, err := syntax.CombinedOutput(); err != nil {
+		t.Fatalf("bash -n %s failed: %v\n%s", templatePath, err, out)
+	}
+
+	template := readFile(t, templatePath)
+	start := strings.Index(template, "if [[ -t 1 ]] && command -v tput")
+	end := strings.Index(template, "\nfi\n")
+	if start < 0 || end < start {
+		t.Fatalf("could not locate color-init block in %s", templatePath)
+	}
+	colorBlock := template[start : end+len("\nfi\n")]
+	// Replace the TTY check with true so the tput fallback path runs without a PTY.
+	colorBlock = strings.Replace(colorBlock, "[[ -t 1 ]]", "true", 1)
+
+	dir := t.TempDir()
+	binDir := filepath.Join(dir, "bin")
+	if err := os.MkdirAll(binDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Stub tput to report 8 colors while failing dim/sgr0, matching a minimal TERM=ansi terminfo.
+	tputStub := `#!/usr/bin/env bash
+case "${1:-}" in
+  colors) echo 8 ;;
+  dim|sgr0) echo "tput: unknown capability $1" >&2; exit 1 ;;
+  *) exit 0 ;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(binDir, "tput"), []byte(tputStub), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	scriptPath := filepath.Join(dir, "color-test.sh")
+	script := "set -euo pipefail\n" + colorBlock + "printf 'DIM=%q RESET=%q\\n' \"$DIM\" \"$RESET\"\n"
+	if err := os.WriteFile(scriptPath, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(bash, scriptPath)
+	cmd.Env = append(os.Environ(), "TERM=ansi", "PATH="+binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("color fallback failed: %v\nstdout=%s\nstderr=%s", err, stdout.String(), stderr.String())
+	}
+	if stderr.Len() != 0 {
+		t.Fatalf("expected empty stderr from tput fallback, got:\n%s", stderr.String())
+	}
+	mustContain(t, stdout.String(), `DIM=$'\E[2m'`)
+	mustContain(t, stdout.String(), `RESET=$'\E[0m'`)
+}

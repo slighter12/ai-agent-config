@@ -144,6 +144,10 @@ The problem that the user is facing, from the user's perspective.
 
 The solution to the problem, from the user's perspective.
 
+## Goals
+
+List each goal in the user's words with what shows it is met (or `Not yet specified`, naming the ticket that finds the facts and stating once that any fact bearing on it goes to the user with the evidence). For any cross-ticket goal, list the tickets it constrains here and nowhere else.
+
 ## User Stories
 
 A LONG, numbered list of user stories. Each user story should be in the format of:
