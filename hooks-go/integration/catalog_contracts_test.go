@@ -610,6 +610,17 @@ func TestStepBackStaysReadOnlyAndWaitsForTheUser(t *testing.T) {
 	mustContain(t, sidecar, "allow_implicit_invocation: false")
 }
 
+func TestInterleavingAuditStaysReadOnlyAndReplaysFindings(t *testing.T) {
+	repoRoot := filepath.Clean(filepath.Join("..", ".."))
+	skill := readFile(t, filepath.Join(repoRoot, "skills", "interleaving-audit", "SKILL.md"))
+	mustContain(t, skill, "Reading only. Run no service, open no connections, and leave product code, tests, and fixes untouched unless the user asks for them.")
+	mustContain(t, skill, "List each statement inside a transaction as its own step")
+	mustContain(t, skill, "A candidate is wrong until every step is shown possible.")
+	mustContain(t, skill, "use the `code-review` skill")
+	sidecar := readFile(t, filepath.Join(repoRoot, "skills", "interleaving-audit", "agents", "openai.yaml"))
+	mustContain(t, sidecar, "allow_implicit_invocation: false")
+}
+
 // A skill or reference file loads on an observable condition, so the model
 // never guesses whether a judgment phrase applies.
 func TestSkillsGateLoadsOnObservableConditions(t *testing.T) {
@@ -810,6 +821,7 @@ func TestAskMattWritesSlashFormOnlyForUserInvokedSkills(t *testing.T) {
 		t.Fatal("no model-invoked skills found")
 	}
 	mustContain(t, router, "`/step-back`")
+	mustContain(t, router, "`/interleaving-audit`")
 	mustContain(t, router, "with the `tdd` skill")
 }
 

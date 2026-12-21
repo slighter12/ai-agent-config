@@ -12,8 +12,6 @@ metadata:
 
 A test runs the orders someone thought to write. Production runs the rest: two runs of a job overlap, a second instance starts, the process dies between two steps, a commit fails after the work it covers, a check and its write are two actions with time between them. This skill reads one flow, lists its actors and steps, and hunts for an order of steps that breaks a promise the flow makes to users. It is a one-off audit: it leaves a report and nothing to maintain.
 
-On a real service, this reading found the same ordering defects as a model checker run over a hand-written model, plus several outside that model's scope, with nothing to install. The checks in step 3 of the Method found them; run every one.
-
 ## Boundaries
 
 Reading only. Run no service, open no connections, and leave product code, tests, and fixes untouched unless the user asks for them. Repository history is not needed. When a fact decides a finding and the code cannot show it (how many instances run, whether reads go to a replica, how often a schedule fires, how long a run takes), ask the user, and keep the finding conditional until they answer.
@@ -28,7 +26,7 @@ Write each part down before starting the next, and cite `file:line` for every cl
 
 1. **Actors.** List everything that can run at the same time or repeatedly in this flow: scheduled jobs, the threads, goroutines, or tasks they start, workers, callbacks, and a second process instance. For each, say what starts it, what stops it, whether a run can overlap the next run or a run on another instance, and which lock it holds and for exactly how long. Mark each lock in-process only or shared across instances, and note when it is released before the work it started has finished.
 2. **Shared state.** List each piece of state that more than one actor reads or writes: database rows and columns (statuses, cursors, positions, counts), in-memory maps, caches. For each, name who reads it and who writes it.
-3. **Steps.** For each actor, write its steps in order as a numbered list in the code's own words. Mark each step indivisible (one SQL statement, or statements inside one transaction on that transaction's handle) or divisible. Then run each check below on every step it applies to:
+3. **Steps.** For each actor, write its steps in order as a numbered list in the code's own words. Mark each step indivisible (one atomic SQL statement or compare-and-swap that no other actor can interleave with) or divisible. List each statement inside a transaction as its own step and mark which transaction owns it: a transaction on its own handle commits or rolls back its database writes together, but concurrent transactions still interleave between its statements unless explicit locks or `SERIALIZABLE` isolation prevent it. Then run every check below on every step it applies to:
    - Inside a transaction callback, which handle does each database call use, the transaction's or the outer one? A call on the outer handle commits on its own, even when the transaction later fails.
    - In each read-check-write sequence, does the read lock the row, and does the write repeat its condition (`WHERE status = 'ready'`)?
    - Is shared state read before the lock that guards it is taken?
@@ -44,8 +42,8 @@ The audit is complete when every promise from part 4 appears in a surviving find
 
 ## Report
 
-- **Findings**: for each, the step sequence in the code's words with `file:line`, the harm in one sentence, the condition it needs in practice (two instances, a run longer than the schedule interval, a failed commit), and your confidence. For example: "1. Run A reads `last_order_id` (`settle_orders.go:41`) before it takes the lock. 2. Run B takes the lock, settles orders 101 to 200, saves `last_order_id = 200`, and releases the lock. 3. Run A takes the lock and settles from 101 again. Harm: orders 101 to 200 are settled twice. Needs: a run that outlasts the schedule interval."
-- **Replay**: which code each finding was replayed against, step by step. A finding that depends on a fact only the user knows stays conditional; say on which fact.
+- **Findings**: for each, the step sequence in the code's words with `file:line`, the harm in one sentence, the condition it needs in practice (two instances, a run longer than the schedule interval, a failed commit), and its status: **confirmed** (every step and trigger condition is established from the code) or **conditional** (depends on a deployment or runtime fact only the user knows; name that fact). For example: "1. Run A reads `last_order_id` (`settle_orders.go:41`) before it takes the lock. 2. Run B takes the lock, settles orders 101 to 200, saves `last_order_id = 200`, and releases the lock. 3. Run A takes the lock and settles from 101 again. Harm: orders 101 to 200 are settled twice. Needs: a run that outlasts the schedule interval. Status: conditional (whether a run can outlast the schedule interval)."
+- **Replay**: which code each finding was replayed against, step by step, showing why each step can happen in that order.
 - **Dropped**: each candidate dropped on replay, with the step that cannot happen and the reason.
 - **Holds**: each promise that held, and why.
 - **Questions**: the facts only the user can supply, and which findings each answer confirms or clears.

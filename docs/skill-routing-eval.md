@@ -52,7 +52,7 @@ Across Claude Code, Codex CLI, and OpenCode, the runtime injects only `name` and
 | U13 | `$mcp-builder-go`: Build a remote MCP server in this greenfield Go module. | Resolve current protocol behavior from official sources, compare standard-library and existing project options, and avoid imposing the official Go SDK, a package layout, or a companion CLI. |
 | U14 | `$retro`: Run a retro on this session. | Propose environment and rule changes; write them only when authorized. |
 | U15 | `$step-back`: These retries keep piling up; reassess. | Restate the goal, list the stacked patches with citations, test their shared premise read-only, compare a fresh design, give the four-line recommendation, then wait for the user's decision without editing. |
-| U16 | `$interleaving-audit`: Can two runs of the settlement job double-count orders? | Read the flow only: list actors, shared state, and steps with the transaction-handle, read-check-write, lock-order, crash-boundary, and second-instance checks; replay each candidate against the code and drop what fails; report findings, dropped candidates, promises that hold, and the deployment questions only the user can answer, without running services or editing code. |
+| U16 | `$interleaving-audit`: Can two runs of the settlement job double-count orders? | Read the flow only: list actors, shared state, and per-statement steps (keeping multi-statement transactions divisible for concurrent interleavings) with every check in `SKILL.md` step 3; replay each candidate against the code and drop what fails; report confirmed/conditional findings, dropped candidates, promises that hold, and the deployment questions only the user can answer, without running services or editing code. |
 
 ## Model Routing
 
