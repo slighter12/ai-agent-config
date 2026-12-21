@@ -31,10 +31,10 @@ Simplify code by reducing complexity while preserving exact behavior. The goal i
 
 - Edit only on a change request: the user asked to simplify or clean up code, or agreed to a tidy step. Otherwise report candidates without editing.
 - Scope: the changes since a fixed point the user names (or the uncommitted diff), or one named module.
-- Before editing, check the request and the target. For an urgent fix or one the user wants with minimal blast radius, do not tidy; report that and stop. For an Active Migration Conflict or a Legacy Monolith, use the `codebase-design` skill and present its Agency Gate Menu instead of tidying.
-- Never change public interfaces, error-return shape, state transitions, or I/O seams; those are structural contracts governed by Project Law.
+- Before editing, check the request and the target. For an urgent fix or one the user wants with minimal blast radius, do not tidy; report that and stop. Where the Agency Gate applies, use the `codebase-design` skill and present its Agency Gate Menu instead of tidying.
+- Never change public interfaces, error-return shape, state transitions, or I/O seams.
 - Add no dependencies.
-- Leave changes uncommitted. Commits, branches, and PRs need their own approval.
+- Leave changes uncommitted.
 
 ## The Five Principles
 

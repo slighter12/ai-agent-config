@@ -72,7 +72,7 @@ test("createUser makes user retrievable", async () => {
 
 ## Four Anti-Patterns to Reject Immediately
 
-1. **Single-Caller Helper Extraction**: apply the Single-Caller Helper Ban in Step 2 of [SKILL.md](SKILL.md), including its Brownfield Sprout exemption.
+1. **Single-Caller Helper Extraction**: apply the Single-Caller Helper Ban in Step 2 of [SKILL.md](SKILL.md).
 2. **Tautological Assertions**: the rule is No Tautological Expected Values in Step 2 of [SKILL.md](SKILL.md). It looks like this:
 
    ```typescript

@@ -62,9 +62,9 @@ Do NOT propose interfaces yet. After the file is written, ask the user: "Which o
 
 ### 3. Grilling loop
 
-Once the user picks a candidate, use the `grilling` skill to walk the decision tree with them: constraints, dependencies, the shape of the deepened module, what sits behind the seam, what tests survive.
+Once the user picks a candidate, use the `grilling` and `domain-modeling` skills. Walk the decision tree with them: constraints, dependencies, the shape of the deepened module, what sits behind the seam, what tests survive.
 
-As decisions crystallize, use the `domain-modeling` skill to keep the domain model current as you go. Write `GLOSSARY.md` or an ADR inline only when the enclosing request authorizes documentation changes; otherwise do not write domain docs and give an exact proposal naming the target path, section, and text:
+Write `GLOSSARY.md` or an ADR inline only when the enclosing request authorizes documentation changes; otherwise do not write domain docs and give an exact proposal naming the target path, section, and text:
 
 - **Naming a deepened module after a concept not in `GLOSSARY.md`?** Propose or, when authorized, add the term to `GLOSSARY.md`. Create the file lazily if it doesn't exist.
 - **Sharpening a fuzzy term during the conversation?** Propose or, when authorized, update `GLOSSARY.md` right there.

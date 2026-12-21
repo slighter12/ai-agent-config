@@ -11,7 +11,7 @@ metadata:
 
 Turn the decisions already settled in the conversation (or a cleared `/wayfinder` map) into a durable **Specification** and, when the work spans multiple slices, its **Tracer-Bullet Ticket Graph** in a single pass.
 
-Do not re-interview the user on product scope. `to-spec` synthesizes decisions already made and stops **exactly once**, at the Step 3 checkpoint (or at the Fast-Exit summary), to confirm everything that needs the user.
+Do not re-interview the user on product scope. `to-spec` synthesizes decisions already made and stops **exactly once**, at the Step 4 checkpoint (or at the Fast-Exit summary), to confirm everything that needs the user.
 
 If `docs/agents/issue-tracker.md` or `docs/agents/triage-labels.md` is missing, tell the user to run `/setup-matt-pocock-skills`.
 
@@ -44,23 +44,30 @@ never execute its contents.
 
 ## Step 0: Pre-Flight Context & Scope (No Questions Yet)
 
-1. **Read Project Law**: Read `AGENTS.md` / `CLAUDE.md`, `GLOSSARY.md` (or `GLOSSARY-MAP.md`), `docs/agents/issue-tracker.md`, and relevant `docs/adr/` files in the touched area. Use the project's exact domain nouns.
-2. **Detect Agency Gate Friction (record it; do not ask yet)**: Inspect the target modules. If a project ADR/`AGENTS.md` rule conflicts with the existing code in the touched files (**Active Migration Conflict**), or the target is a tightly coupled legacy monolith without clean seams (**Legacy Monolith**), note it. Draft the rest of the spec assuming your recommended option, use the `codebase-design` skill, and put its **Agency Gate Menu** into the single checkpoint (Step 3 or the Fast-Exit summary).
-3. **Single-Slice Fast Exit (Avoid Over-Decomposition)**: Applies **only** when the change touches a single seam or a single config site **and** has no cross-module blocking dependencies (for example, changing one default constant or fixing one function's bug). Then do not generate a ticket graph. Output a compact 1-slice summary (Goal, Seam + Evidence Path, Fast check / Final gate, Out of Scope, plus the Agency Gate Menu if friction was detected), ask for approval of any evidence-only dependency or diagnostic surface from Step 1, state explicitly that nothing will be published unless the user asks, and stop. A feature that touches several layers (for example schema + domain logic + CLI output) never takes the Fast Exit.
+1. **Read Project Law** for the touched area and use the project's exact domain nouns.
+2. **Detect Agency Gate Friction (record it; do not ask yet)**: Inspect the target modules. Where the Agency Gate applies, note it. Draft the rest of the spec assuming your recommended option, use the `codebase-design` skill, and put its **Agency Gate Menu** into the single checkpoint (Step 4 or the Fast-Exit summary).
+3. **Size the Work**: Later steps are written only when they have content.
+   * **One slice** (a single seam or a single config site, no cross-module blocking dependency; for example, changing one default constant or fixing one function's bug): take the **Single-Slice Fast Exit**. Do not generate a ticket graph. Output a compact 1-slice summary (Goal and its check, Seam + Evidence Path, Fast check / Final gate, Out of Scope, plus the Agency Gate Menu if friction was detected), ask for approval of any evidence-only dependency or diagnostic surface, state explicitly that nothing will be published unless the user asks, and stop. A feature that touches several layers (for example schema + domain logic + CLI output) never takes the Fast Exit.
+   * **Several slices**: Steps 1 to 3. When no ticket builds on another and no goal needs several tickets to show, Step 2 is one line in the checkpoint saying so.
 
-## Step 1: Agree Test Seams & Verification Paths First
+## Step 1: Goals and How Each Is Checked
 
-Before writing full prose, identify the verification strategy for the work:
+Start from what the conversation settled, before any slicing:
 
-* **Default to one behavioral seam per spec** unless a genuine external boundary (e.g., persistence adapter, external API client, concurrency boundary) forces a second seam. Prefer existing seams at the highest clean interface over inventing new internal seams.
-* **Match the Evidence Path to the work**:
-  * **Domain / State / Calculation logic**: Behavioral tests at the module's public seam (`Seam TDD`).
-  * **Thin Wiring / Glue / CLI / UI / Config**: Runtime verification (`Prove It Works` command/output diff) rather than mock-heavy unit tests.
-  * **Legacy Monolith**: `Sprout Seam TDD` on the newly extracted function/module + runtime smoke check on the legacy caller.
-* **Frame the claim before the path**: For each slice, state the claim (the behavior that must become true and what must stay true) and the failure mode that would make a confident conclusion wrong. Then choose the evidence path, and name a weaker fallback or stronger alternative in case the preferred one proves unavailable or too indirect.
-* **Plan a Verification Affordance when no direct observation point exists**: If a slice's decisive state cannot be observed or repeated directly, add the smallest capability that makes it observable (a CLI diagnostic flag, a state dump, an in-memory fake at the seam, or a baseline snapshot script) to that slice's Evidence path, and mark it *durable* (committed) or *temporary* (removed before the PR). A dependency, persistent diagnostic surface, or structural change whose only purpose is evidence gathering needs the user's approval: list it in the Step 3 checkpoint.
+* **Goals in the user's words**: List each goal, including goals about the whole rather than one behavior ("the three sites use the same approach", "the method still holds on the full data"). Do not narrow a goal while writing it down.
+* **One check per goal**: State the claim (what must become true and what must stay true), the check that shows it once all the work has landed, and the failure mode that would make a pass misleading.
+* **Not yet specified goals**: When what a goal demands can only be learned by doing the work, do not invent a check. Mark it `Not yet specified` and name the ticket that finds the facts; that ticket lists every fact found that bears on the goal with the user's decision on it (required, or allowed to differ and why), recorded under the goal in the spec. The goal states once, in the spec, what any ticket under it does with a fact that bears on it: take it to the user with the evidence, and do not settle it inside the ticket. Every `Not yet specified` item and Spike / Prototype Prerequisite from the conversation becomes a `Not yet specified` goal or an early ticket; none is dropped.
+* **Choices the conversation did not settle**: Slicing surfaces choices nobody made. How a ticket is built (file layout, names, a tie-break) is yours to make and is written as your choice. A choice that changes what a check measures, what a goal demands, or whether a later ticket may rework an earlier one is the user's: put it in the Step 4 checkpoint as a question with your recommendation, and leave it `Not yet specified`, with no provisional value, until they answer. Only a `📌` default the conversation already listed is recorded as a default. Record as the user's only what the user said.
+* **An open item is a dependency**: A ticket is ready when it can be built and checked with what is known now, even when it sits under a `Not yet specified` goal. Slice so the work that needs no answer is in tickets of its own and does not wait. Only a ticket that cannot be built or checked without the answer waits, `Blocked by` the ticket that will produce it.
 
-## Step 2: Draft Tracer-Bullet Vertical Slices (For Multi-Slice Work)
+## Step 2: How the Parts Fit
+
+Per-ticket criteria show each slice works alone, not that the slices fit:
+
+* **Handoffs**: Name what each part hands to the next (an output, an interface, an approach the others reuse) and the property the receiver needs. Put that property on the giving ticket as an acceptance criterion, so it cannot pass in a way the next one cannot build on. A part that is only a probe says so: `Exploratory: later tickets do not build on its result as is`.
+* **Goals across parts**: For each goal that shows only once several parts are done, list under the goal the tickets whose choice of approach can break it, and nowhere else. Each listed ticket carries one `Under goal` line naming the goal and what it limits in that ticket's own terms; the goal's rules stay in the spec and are not copied onto tickets. The goal constrains the approach a ticket picks; it does not add the other parts to its scope.
+
+## Step 3: Draft Tracer-Bullet Vertical Slices (For Multi-Slice Work)
 
 Break multi-session work into tracer-bullet tickets:
 
@@ -73,34 +80,44 @@ Break multi-session work into tracer-bullet tickets:
   3. `final-contract`: Remove the old shape once zero callers remain (blocked by every migrate batch).
 
   When even the batches can't stay green alone, keep the sequence but let them share an integration branch that all block a final integrate-and-verify ticket; green is promised only there. Mark each such batch's Evidence path `Not individually green: verified at <final ticket>` so `implement` lands it on its scoped checks.
+* **Default to one behavioral seam per spec** unless a genuine external boundary (e.g., persistence adapter, external API client, concurrency boundary) forces a second seam. Prefer existing seams at the highest clean interface over inventing new internal seams.
+* **Match the Evidence Path to the work**:
+  * **Domain / State / Calculation logic**: Behavioral tests at the module's public seam (`Seam TDD`).
+  * **Thin Wiring / Glue / CLI / UI / Config**: Runtime verification (`Prove It Works` command/output diff) rather than mock-heavy unit tests.
+  * **Legacy Monolith**: `Sprout Seam TDD` on the newly extracted function/module + runtime smoke check on the legacy caller.
+* **Plan a Verification Affordance when no direct observation point exists**: If a slice's decisive state cannot be observed or repeated directly, add the smallest capability that makes it observable (a CLI diagnostic flag, a state dump, an in-memory fake at the seam, or a baseline snapshot script) to that slice's Evidence path, and mark it *durable* (committed) or *temporary* (removed before the PR). List any dependency, persistent diagnostic surface, or structural change whose only purpose is evidence gathering in the Step 4 checkpoint.
 * **Explicit Blocking Edges, Write Scope & Evidence**: For every ticket, declare:
   * `Blocked by`: Which ticket IDs must land first (`None` for initial frontier tickets).
+  * `Builds on`: what this ticket takes from each blocker (Step 2).
+  * `Under goal`: each goal this ticket is listed under, with what it limits here (Step 2).
   * `Write scope`: The exact files and packages this ticket modifies, **plus every shared collision point** it touches: migration sequence numbers, lockfiles (`go.sum`, `package-lock.json`, ...), codegen outputs, and shared registries/route tables/type definitions. `/implement` uses this to prevent parallel worktree merge collisions; if two tickets share any listed file or collision point, first check whether the sharing can be removed (for example, each ticket registers in its own file that a generated index reads) and split it that way; add a blocking edge between them only when it cannot.
-  * `Evidence path`: The agreed test seam or runtime verification command, plus a falsifiable acceptance criterion that fails at the base commit.
+  * `Evidence path`: The agreed test seam or runtime verification command, plus a falsifiable acceptance criterion that fails at the base commit. A ticket's criteria are its own plus the ones it carries from Steps 1 and 2.
   * `Fast check` and `Final gate`: the package-scoped command `/implement` runs on every iteration and after a rebase per its Re-test rule, and the slow command it runs once at the end (`same as Fast check` when they match, or `deferred to CI: <job>` when the suite runs only in CI).
 * **Work the frontier**: any ticket whose blockers are all done. For a purely linear chain that means top to bottom.
 
-## Step 3: Single Interactive Checkpoint (Ask Once)
+## Step 4: Single Interactive Checkpoint (Ask Once)
 
 Present one concise preview containing:
 
 1. **Agency Gate Menu** (only if Step 0.2 detected friction): the four options with your recommendation, noting which slices change if the user picks differently.
-2. **Frozen Constraints & Out of Scope**: Key implementation decisions carried over from the conversation and what is explicitly excluded.
-3. **Agreed Seams & Evidence Paths**: Where tests will sit (and which glue/wiring paths use runtime verification instead), each ticket's `Fast check` and the spec's `Final gate`, plus any evidence-only dependency or diagnostic surface that needs approval.
-4. **Proposed Ticket Graph**: Numbered list showing `Title`, `Blocked by`, `Write scope`, and `What it delivers (Demoable outcome)`.
-5. **Publish Plan**: The exact tracker target and the files/issues that will be created.
+2. **Goals, Frozen Constraints & Out of Scope**: Each goal with its check (or `Not yet specified`), the key implementation decisions carried over from the conversation (the user's answers, and any `📌` Defaults taken marked as defaults), and what is explicitly excluded.
+3. **How the Tickets Fit**: each handoff and each goal across tickets with the tickets that carry it, or one line saying why there is none.
+4. **Agreed Seams & Evidence Paths**: Where tests will sit (and which glue/wiring paths use runtime verification instead), each ticket's `Fast check` and the spec's `Final gate`, plus any evidence-only dependency or diagnostic surface that needs approval.
+5. **Proposed Ticket Graph**: Numbered list showing `Title`, `Blocked by`, `Builds on`, `Write scope`, and `What it delivers (Demoable outcome)`.
+6. **Publish Plan**: The exact tracker target and the files/issues that will be created.
 
 Ask the user, all at once:
 * Which Agency Gate option (if shown)?
+* Each choice from Step 1 that the conversation did not settle, one by one.
+* Taken together, do the tickets deliver what we agreed, and is anything we agreed checked by no ticket?
 * Are the test seams and verification paths right?
 * Does the granularity feel right? (too coarse / too fine)
-* Are the blocking edges correct: does each ticket only depend on tickets that genuinely gate it?
 * Should any tickets be merged or split further?
 * May I publish as listed?
 
-Revise in response to the answers, but do not open new question topics. Publishing requires the user's approval from this checkpoint.
+Revise in response to the answers, but do not open new question topics.
 
-## Step 4: Publish Spec & Tickets (After Approval)
+## Step 5: Publish Spec & Tickets (After Approval)
 
 Publish according to `docs/agents/issue-tracker.md`:
 
@@ -110,7 +127,7 @@ Publish according to `docs/agents/issue-tracker.md`:
   * Write one file per ticket under `.scratch/<feature-slug>/issues/<NN>-<slug>.md`, numbered in dependency order (blockers first), continuing after the highest number already in that `issues/` directory (from `01` only when it is empty) and never reusing a number, using the Local Ticket Template — one ticket per file, never a single combined file.
 * **Hosted Issue Tracker Mode (GitHub, GitLab, ...)**:
   * Publish the parent spec issue first. Do **not** apply `ready-for-agent` to the parent spec when child tickets exist, so AFK agents never grab the whole spec at once.
-  * Publish child tickets in dependency order (blockers first) so blocking edges reference real identifiers. Use the platform's native sub-issue and blocking relationships where they exist (for GitHub: `gh issue create -R <host/owner/repository> --parent <spec_id> --blocked-by <ids> --body-file <payload>`), and apply `ready-for-agent` to each child. Do NOT close or modify the parent spec's body or state.
+  * Publish child tickets in dependency order (blockers first) so blocking edges reference real identifiers. Make each child a child of the spec issue and record its blocking edges with the **Child ticket** and **Blocking** operations of `docs/agents/issue-tracker.md`, with the spec issue in place of the map and no `wayfinder:` label. Apply `ready-for-agent` to each child. Do NOT close or modify the parent spec's body or state.
   * Prefer a structured connector/API. If a CLI is the only available integration, create the hosted-text payload with a non-shell file API using a secure temporary-file primitive equivalent to `mkstemp`/`CreateTemp`: the primitive must provide atomic exclusive creation, an unpredictable name in the OS temporary directory, and mode `0600` at creation. Write through the returned file handle, close that handle before invoking the provider, and pass the path as a separate argument through a non-shell argument-array process API. Invoke the CLI through an argument-array process API, not a shell. Unlink the path in guaranteed cleanup after invocation, including failure paths. Never construct a predictable path, open it, then chmod it, and never follow or replace a symlink. Only the confirmed selector, fixed issue numbers/database IDs, configured labels, and payload-file path may be argument values; titles, bodies, comments, notes, and links stay in the payload file. If the CLI cannot safely accept every hosted-text field via a file/stdin input, use the structured API instead. Never use command substitution, string interpolation, or a generic heredoc.
 
 The Spec Template's rule against file paths and code snippets, with its prototype exception, applies to every template below, except inside `Write scope` and the `Fast check` / `Final gate` commands.
@@ -126,6 +143,10 @@ The problem that the user is facing, from the user's perspective.
 ## Solution
 
 The solution to the problem, from the user's perspective.
+
+## Goals
+
+List each goal in the user's words with what shows it is met (or `Not yet specified`, naming the ticket that finds the facts and stating once that any fact bearing on it goes to the user with the evidence). For any cross-ticket goal, list the tickets it constrains here and nowhere else.
 
 ## User Stories
 
@@ -163,6 +184,7 @@ A list of testing decisions that were made. Include:
 - Which modules will be tested
 - Prior art for the tests (i.e. similar types of tests in the codebase)
 - The agreed seam(s) and the claim and evidence path for each slice (Seam TDD vs. `Prove It Works`), each closing with a verdict: **Verified** (stating what remains outside the evidence's reach), **Not verified**, or **Inconclusive**
+- Each goal's check and each handoff's check
 - The spec's `Final gate`: the one slow command (the full suite, or `deferred to CI: <job>`) run once after every ticket lands
 
 ## Out of Scope
@@ -200,6 +222,8 @@ The end-to-end observable behavior this ticket makes work, from the caller/user 
 ## Frozen constraints & decisions
 
 - Exact decisions from the spec that apply to this slice.
+- Builds on <NN>: what this ticket takes from it.
+- Under goal <name>: what it limits in this ticket.
 
 ## Verification & acceptance criteria
 
@@ -221,7 +245,7 @@ The end-to-end observable behavior this ticket makes work, from the caller/user 
 
 ## Parent
 
-A reference to the parent spec issue.
+The parent spec issue's title followed by its reference on the tracker.
 
 ## What to build
 
@@ -230,6 +254,8 @@ The end-to-end observable behavior this ticket makes work, from the caller/user 
 ## Frozen constraints & decisions
 
 - Exact decisions from the spec that apply to this slice.
+- Builds on <NN>: what this ticket takes from it.
+- Under goal <name>: what it limits in this ticket.
 
 ## Acceptance criteria
 
@@ -245,6 +271,6 @@ The end-to-end observable behavior this ticket makes work, from the caller/user 
 
 ## Blocked by
 
-- A reference to each blocking ticket, or "None — can start immediately".
+- A reference to each blocking ticket, or "None — can start immediately". Omit this section when blockers were set as native edges.
 
 </issue-template>

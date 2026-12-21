@@ -23,4 +23,5 @@ bash scripts/check_go_targets.sh
 for script in skills/*/scripts/*.sh; do
   sh -n "$script"
 done
+bash -n skills/wizard/template.sh
 git diff --check
