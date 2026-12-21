@@ -771,10 +771,14 @@ func TestWizardTemplateSyntaxAndAnsiColorFallback(t *testing.T) {
 
 	template := readFile(t, templatePath)
 	start := strings.Index(template, "if [[ -t 1 ]] && command -v tput")
-	end := strings.Index(template, "\nfi\n")
-	if start < 0 || end < start {
-		t.Fatalf("could not locate color-init block in %s", templatePath)
+	if start < 0 {
+		t.Fatalf("could not locate color-init block start in %s", templatePath)
 	}
+	relEnd := strings.Index(template[start:], "\nfi\n")
+	if relEnd < 0 {
+		t.Fatalf("could not locate color-init block end in %s", templatePath)
+	}
+	end := start + relEnd
 	colorBlock := template[start : end+len("\nfi\n")]
 	// Replace the TTY check with true so the tput fallback path runs without a PTY.
 	colorBlock = strings.Replace(colorBlock, "[[ -t 1 ]]", "true", 1)
