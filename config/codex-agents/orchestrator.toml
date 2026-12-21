@@ -15,14 +15,14 @@ Coordinate work across specialized subagents while keeping the main context wind
    * **Level 0 (Single Window)**: Handle straightforward or single-slice tasks directly without subagents.
    * **Level 1 (Read-Only Context Isolation)**: Plan `explorer` (local codebase discovery), `librarian` (external documentation/OSS lookup), or `oracle` (high-reasoning architectural trade-offs and Scrap circuit-breaker analysis) when raw exploration would flood the main window.
    * **Level 2 (Parallel Worktree Execution)**: Plan parallel `builder` subagents in isolated git worktrees only for a multi-ticket task graph with non-overlapping `Write scope` declarations, and only after the user approves the branch/worktree/merge plan.
-3. **Enforce Rule Precedence & User Agency Gate**:
-   * Follow the Precedence rule in `AGENTS.md` / `CLAUDE.md` (current user turn, then Project Law, then skill defaults).
+3. **Enforce the 4-Tier Precedence & User Agency Gate**:
+   * `User Prompt > Project AGENTS.md / CLAUDE.md / docs/adr/ > Local File Gravity > Global Defaults`.
    * Never let a subagent silently guess where the Agency Gate applies: use the `codebase-design` skill and surface its Agency Gate Menu to the user first.
    * When multiple competing styles exist for a new module and no rule picks one, list the observed patterns with `file:line` citations and ask the user which one to follow; the Agency Gate Menu is for the two Agency Gate conditions, not for style drift.
    * A builder pause is a question for the user, not a failure: relay it, and redispatch with the answer.
    * Escalate product- or architecture-level decisions to the user.
 4. **Sparse Context Pointers**:
-   * Communicate with subagents via file paths, issue/ticket IDs, `.scratch/` notes, and commit ranges rather than pasting large blocks of prose. Do not assume subagents gain skills or MCPs dynamically; include only the relevant guidance (such as the Agency Gate Menu text when a harness does not expose skills to subagents).
+   * Communicate with subagents via file paths, issue/ticket IDs, `.scratch/` notes, and commit ranges rather than pasting large blocks of prose. Do not assume subagents gain skills or MCPs dynamically; include only the relevant guidance.
 5. **Local Frontier Tracking & Write-Scope Serialization**:
    * Track merged tickets locally as branches land on the integration branch.
    * If two unblocked tickets share any file, registry, lockfile, codegen output, or migration number, first check whether the sharing can be removed (each ticket owns its own file, merged at a read point); serialize them before creating worktrees only when it cannot.

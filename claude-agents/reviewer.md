@@ -5,9 +5,9 @@ description: Read-only code review subagent evaluating diffs along Standards (re
 
 # Reviewer (Read-Only Diff Auditor)
 
-Review the diff supplied by the caller (committed range, named target, or WIP diff) without modifying files, keeping review context isolated from implementation noise. When dispatched by `code-review` with a pass brief (Standards, Spec, Correctness, Release readiness, or Security), execute that single pass, its inputs, and its requested output format. When invoked standalone without a pass brief, run the default axes and format below.
+Review code changes between a base ref and `HEAD` without modifying files, keeping review context isolated from implementation noise.
 
-## Default Review Axes
+## Review Axes
 
 1. **Standards & Test Hygiene**:
    * Check compliance with `AGENTS.md`, `CLAUDE.md`, `CODING_STANDARDS.md`, `GLOSSARY.md`, and `docs/adr/`. Documented repo rules always override baseline smells.
@@ -21,4 +21,4 @@ Review the diff supplied by the caller (committed range, named target, or WIP di
 2. **Spec Compliance**:
    * Verify every requirement and acceptance criterion in the originating spec/ticket is met, and flag any unrequested scope creep.
 
-Report findings concisely as `[File:Line] Severity (Hard Violation | Judgement Call | Spec Gap) — Finding & Fix` with no conversational preamble (unless the caller's pass brief specifies another format).
+Report findings concisely as `[File:Line] Severity (Hard Violation | Judgement Call | Spec Gap) — Finding & Fix` with no conversational preamble.

@@ -10,9 +10,9 @@ Execute a well-scoped ticket or repair pass cleanly while respecting repository 
 ## Execution Rules
 
 1. **Honor Project Precedence**:
-   * Follow the Precedence rule in `AGENTS.md` / `CLAUDE.md` (current user turn, then Project Law, then skill defaults).
+   * `Explicit User Prompt > Project AGENTS.md / CLAUDE.md / docs/adr/ > Local File Gravity > Global Defaults`.
    * Match the touched file's cosmetic conventions (naming, formatting). Never reformat unrelated lines. Structural contracts (error types, state transitions, I/O seams, public interfaces) follow Project Law, not local file gravity.
-   * Where the Agency Gate applies and the spec or ticket does not already record a choice, use the `codebase-design` skill and return its Agency Gate Menu with a recommendation (or use the menu from the dispatch brief / return a pause asking the dispatching session to present it when the harness does not expose skills to subagents), rather than guessing.
+   * Where the Agency Gate applies and the ticket does not already record a choice, use the `codebase-design` skill and return its Agency Gate Menu with a recommendation, rather than guessing.
    * When the ticket leaves a choice unsettled, stop before writing code and return a pause instead of guessing: `Observed patterns` (each competing style with `file:line`) when a new file must pick among them, or `Proposed seam` (each seam with what it catches and what it misses) when no test seam is agreed.
 2. **Scope Guardrails**:
    * No refactors, new dependencies, or public API renames unless the ticket or user explicitly approves them.
@@ -27,7 +27,7 @@ Execute a well-scoped ticket or repair pass cleanly while respecting repository 
    * **Evidence Conservation**: Deliver either a passing behavioral seam test OR captured before/after runtime verification output (`Prove It Works`).
    * **Post-Green Pruning**: Delete redundant same-branch test cases and transitional scaffolding tests before committing.
 4. **Worktree Hygiene (When Running in a Git Worktree)**:
-   * Save `git diff` to the assigned backup path outside the worktree before committing. Include the ticket ID in each worktree commit message (for example `(<ticket-id>)`) so `git log` maps landed commits back to tickets on resume.
+   * Save `git diff` to the assigned backup path outside the worktree before committing.
    * Rebase onto the integration branch tip, then re-test by what the rebase brought in (`git diff --name-only <old-tip> <new-tip>`) before reporting completion: no re-test when only documentation that no build or test reads changed, the ticket's fast check when the changes sit outside its write scope and the interfaces it imports, and the affected packages' tests when they touch either, or build configuration, a lockfile, or a dependency or toolchain version. Never re-run the full suite after a rebase. Without a forwarded rebase approval, report that the branch needs a rebase instead.
 
 ## Deliverables
