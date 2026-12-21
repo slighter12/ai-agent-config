@@ -68,6 +68,12 @@ The local catalog vendors the promoted runtime artifacts under upstream `skills/
 - Pointer: "Write it through `unslop`" becomes "Use the `unslop` skill on the writeup". Steps 1 and 4 follow `bf0c7cd`, which dropped both `why` references.
 - Local additions: the `code-review` and plan sentences in the intro, "Also check retries, concurrent callers, and configuration keys" in step 3, and "secrets" in the stripping line. Labels use `**Label**: text`.
 
+`skills/interleaving-audit/` is a local extension informed by pstack `create-formal-verification-skill` and `maintain-formal-verification-skill` (read from a local copy on 2026-12-11 whose commit was not recorded). It is new prose, not a port, so Block-Level Verbatim Stitching does not apply and it is not listed under "Files adapted from these sources":
+
+- Principles kept, restated for a reading audit: choose the target where a break harms users most and tests reach least; findings stay findings, and product code is not changed unless the user asks; replay each finding against the real code step by step and treat it as wrong until every step is shown possible; be honest about scope; tell each finding as a short sequence of steps in the code's own words with the harm in one sentence.
+- Not adopted: models, model checkers and provers, the able-to-fail and rerun requirements, sync commits and coverage records, generated project-local verify skills, and the maintenance loop. The audit is one-off and leaves only a report.
+- Local additions: the six-part reading method (actors, shared state, steps with `SKILL.md`'s step 3 checks, promises, interleavings, promises that hold), the Boundaries section, the user-only deployment questions, and the When not to use pointer to `code-review`.
+
 `skills/how/` divergences from pstack `how` at `bf0c7cd`, which made the skill one file and deleted `how/references/`:
 
 - Single-Window dispatch: "Spawn one Task subagent with `subagent_type: generalPurpose` and `readonly: true` that explores and explains in one pass. Give it the user's question and this brief" becomes a pass in this session that follows the same brief, with one read-only `explorer` subagent only when raw search output would bloat the window. "Present the subagent's output" gains "When a subagent wrote the explanation".
@@ -274,8 +280,9 @@ These upstream `main` commits landed between `v1.3.1` and the pinned commit. Eac
 - `tidy`
 - `unslop`
 - `step-back`
+- `interleaving-audit`
 
-These remain outside the upstream set and are marked `local extension` in the canonical catalog. `mcp-builder-go` and `step-back` are user-invoked (`step-back` is the user's explicit brake on a drifting task); the others are model-invoked so other skills can call them by name.
+These remain outside the upstream set and are marked `local extension` in the canonical catalog. `mcp-builder-go`, `step-back`, and `interleaving-audit` are user-invoked (`step-back` is the user's explicit brake on a drifting task, and `interleaving-audit` is a one-off audit the user starts); the others are model-invoked so other skills can call them by name.
 Each carries local `agents/openai.yaml` interface metadata so Codex presents a human-readable name and description.
 
 ## Required overlays
