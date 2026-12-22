@@ -70,6 +70,13 @@ The local catalog vendors the promoted runtime artifacts under upstream `skills/
 
 `skills/writing-for-agents/SKILL.md` adapts pstack `no-prose` (added in `aa9d1df`, unchanged at `6e5454d`) as one sentence after the no-op test: paired runs that differ only in the sentence, at least two runs per arm, a keep rule fixed before running, and grading from transcripts and diffs. Not adopted: the skill itself, its file inventory and byte counts, the three-condition design with three replicates, the cross-vendor judge, and its dependence on `poteto-mode` and `arena`. Enforce-first deletion is already in `retro`.
 
+`skills/reframe/` divergences from pstack `reframe` at `6e5454d` (added in `2dd5c0c`, last changed in `9e278fe`):
+
+- "the operator" becomes "the user", the description drops "Use for /reframe.", and the frontmatter adds the local user-invocation controls and an `argument-hint`.
+- Local additions: the `# Reframe` heading and the read-only and untrusted-page sentences. The four steps and the closing link rule are unchanged.
+
+pstack `ketchup-video` (read at `6e5454d`) is not adopted: it runs on top of pstack `ketchup`, `bro`, and `visualize`, none of which are in the local catalog, and most interfaces this catalog targets cannot embed a video in a reply.
+
 `skills/interleaving-audit/` is a local extension informed by pstack `create-formal-verification-skill` and `maintain-formal-verification-skill` (read from a local copy on 2026-12-11 whose commit was not recorded). It is new prose, not a port, so Block-Level Verbatim Stitching does not apply and it is not listed under "Files adapted from these sources":
 
 - Principles kept, restated for a reading audit: choose the target where a break harms users most and tests reach least; findings stay findings, and product code is not changed unless the user asks; replay each finding against the real code step by step and treat it as wrong until every step is shown possible; be honest about scope; tell each finding as a short sequence of steps in the code's own words with the harm in one sentence.
@@ -191,7 +198,7 @@ Category C, local additions kept on purpose:
 
 Files adapted from these sources (stitched under the rule above, not vendored):
 
-- From pstack: the design test in `skills/code-review/` and `skills/codebase-design/` (`architect`, `correct`, `principle-minimize-reader-load`), `skills/diagnosing-bugs/PERF.md` (`benchmark-checklist`, `poteto-mode/playbooks/perf-issue.md`), `skills/why/` (`why`), `skills/how/` (`how`), `skills/blast-radius/` (`blast-radius`), `skills/verify-app/` (`create-verification-skill`, `maintain-verification-skill`), `skills/unslop/` (`unslop`, `technical-writing`), the subtraction rules `skills/tidy/` applies (`principle-laziness-protocol`, `principle-subtract-before-you-add`), `skills/step-back/` (`principle-attack-the-premise`, `principle-redesign-from-first-principles`), and the no-op test sentence in `skills/writing-for-agents/SKILL.md` (`no-prose`).
+- From pstack: the design test in `skills/code-review/` and `skills/codebase-design/` (`architect`, `correct`, `principle-minimize-reader-load`), `skills/diagnosing-bugs/PERF.md` (`benchmark-checklist`, `poteto-mode/playbooks/perf-issue.md`), `skills/why/` (`why`), `skills/how/` (`how`), `skills/blast-radius/` (`blast-radius`), `skills/verify-app/` (`create-verification-skill`, `maintain-verification-skill`), `skills/unslop/` (`unslop`, `technical-writing`), the subtraction rules `skills/tidy/` applies (`principle-laziness-protocol`, `principle-subtract-before-you-add`), `skills/step-back/` (`principle-attack-the-premise`, `principle-redesign-from-first-principles`), the no-op test sentence in `skills/writing-for-agents/SKILL.md` (`no-prose`), and `skills/reframe/` (`reframe`).
 - From oh-my-opencode-slim: `skills/tidy/` (`simplify`), `skills/step-back/` (`step-back`), and overlay rules in `to-spec`, `implement`, `codebase-design`, `retro`, and the agent definitions (`verification-planning`, `simplify`, `step-back`, `deepwork`, `reflect`, and the orchestrator prompt).
 
 ## Upstream v1.3.1 Changes Adopted
@@ -283,8 +290,9 @@ These upstream `main` commits landed between `v1.3.1` and the pinned commit. Eac
 - `unslop`
 - `step-back`
 - `interleaving-audit`
+- `reframe`
 
-These remain outside the upstream set and are marked `local extension` in the canonical catalog. `mcp-builder-go`, `step-back`, and `interleaving-audit` are user-invoked (`step-back` is the user's explicit brake on a drifting task, and `interleaving-audit` is a one-off audit the user starts); the others are model-invoked so other skills can call them by name.
+These remain outside the upstream set and are marked `local extension` in the canonical catalog. `mcp-builder-go`, `step-back`, `interleaving-audit`, and `reframe` are user-invoked (`step-back` is the user's explicit brake on a drifting task, `interleaving-audit` is a one-off audit the user starts, and `reframe` is a one-off vocabulary pass the user starts); the others are model-invoked so other skills can call them by name.
 Each carries local `agents/openai.yaml` interface metadata so Codex presents a human-readable name and description.
 
 ## Required overlays
