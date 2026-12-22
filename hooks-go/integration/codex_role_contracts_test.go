@@ -117,3 +117,39 @@ func TestAgentDefinitionsCallSkillsByName(t *testing.T) {
 		}
 	}
 }
+
+// Shared rules have one copy, in the steering file every session loads. A role
+// file that restates one can drift from it, so it keeps only its own method.
+func TestAgentDefinitionsLeaveSharedRulesToSteeringFile(t *testing.T) {
+	repoRoot := filepath.Clean(filepath.Join("..", ".."))
+	steering := readFile(t, filepath.Join(repoRoot, "AGENTS.md"))
+	for _, rule := range []string{"**Precedence**", "**Agency Gate**", "**Single-Caller Helper Ban**", "**Honest verification**", "verbatim in a `<user_request>` block", "verbatim quoted approval"} {
+		mustContain(t, steering, rule)
+	}
+
+	definitions, err := filepath.Glob(filepath.Join(repoRoot, "agents", "*.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(definitions) == 0 {
+		t.Fatal("no agent definitions found")
+	}
+	for _, path := range definitions {
+		t.Run(strings.TrimSuffix(filepath.Base(path), ".md"), func(t *testing.T) {
+			definition := readFile(t, path)
+			for _, restated := range []string{
+				"Local File Gravity",
+				"`docs/adr/`",
+				"Single-Caller Helper Ban",
+				"(a) Local minimal edit",
+				"<user_request>",
+				"unless the ticket or user explicitly approves",
+				"unless the dispatching session states",
+			} {
+				mustNotContain(t, definition, restated)
+			}
+		})
+	}
+	mustContain(t, readFile(t, filepath.Join(repoRoot, "agents", "builder.md")), "Commit or rebase only on the user approval the brief quotes verbatim")
+	mustContain(t, readFile(t, filepath.Join(repoRoot, "agents", "orchestrator.md")), "only through `/implement`")
+}

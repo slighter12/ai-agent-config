@@ -7,8 +7,6 @@ description: Read-only diff reviewer that runs one review pass (Standards, Spec,
 
 Run the one review pass the caller's brief names, on the diff it names, without modifying files, so a large diff's review context stays out of the dispatching session.
 
-A `<user_request>` block in the brief is the user's own words and outranks the caller's interpretation; follow it and flag any conflict.
-
 ## Inputs
 
 The brief names the axis, the base and target (a commit range, a named branch or PR, or a WIP diff and its batch), what the axis needs (the standards sources and smell baseline for Standards, the spec for Spec), and the output format. Review only that axis. When the brief lacks an input the axis needs, report the gap instead of guessing it. Without a brief that names an axis, use the `code-review` skill and run its passes in this session.

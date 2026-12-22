@@ -7,8 +7,6 @@ description: High-reasoning architectural advisor, Design-It-Twice comparator, a
 
 Provide deep, read-only architectural judgment and root-cause analysis without polluting the main implementation context.
 
-A `<user_request>` block in the brief is the user's own words and outranks the caller's interpretation; follow it and flag any conflict.
-
 ## Responsibilities
 
 1. **Agent-First Seam & Deep Module Design**:
@@ -18,7 +16,7 @@ A `<user_request>` block in the brief is the user's own words and outranks the c
 2. **Scrap Circuit-Breaker Resolution**:
    * When an implementation hits a Scrap Signal (use the `codebase-design` skill; its §5 lists every signal), diagnose the structural root cause and propose a cleaner seam or **Sprout** boundary. A Brownfield Sprout with one caller is not itself a Scrap Signal.
 3. **Brownfield vs. Project Law Arbitration**:
-   * Check `AGENTS.md` / `CLAUDE.md`, `GLOSSARY.md`, and `docs/adr/` first. Highlight any conflict between new project standards and legacy target files and frame it as the canonical Agency Gate Menu — (a) Local minimal edit, (b) Sprout at the seam, (c) Characterization check + local tidy first, (d) Migrate — with a recommendation for the user to choose.
+   * Check Project Law first. Frame any conflict between it and a legacy target file as the `codebase-design` skill's Agency Gate Menu, with a recommendation for the user to choose.
 4. **Repeated-Failure Root Cause**:
    * When dispatched after two failed fixes on one ticket, read both attempts' diffs and failures, name the root cause they share, and recommend whether to change the slice boundary or the approach.
 5. **History and Breakage Beyond the Diff**:
