@@ -12,7 +12,7 @@ import (
 // verbatim; agents/<role>.md stays the single editable source of that text.
 func TestCodexRoleInstructionsMatchAgentDefinitions(t *testing.T) {
 	repoRoot := filepath.Clean(filepath.Join("..", ".."))
-	for _, role := range []string{"builder", "explorer", "librarian", "oracle", "orchestrator", "reviewer", "test-runner"} {
+	for _, role := range []string{"builder", "explorer", "oracle", "orchestrator", "reviewer", "test-runner"} {
 		t.Run(role, func(t *testing.T) {
 			roleFile := readFile(t, filepath.Join(repoRoot, "config", "codex-agents", role+".toml"))
 			for _, key := range []string{`name = "` + role + `"`, "\nmodel = ", "\nmodel_reasoning_effort = "} {
@@ -106,7 +106,7 @@ func TestAgentDefinitionsCallSkillsByName(t *testing.T) {
 	orchestrator := read("orchestrator")
 	mustContain(t, orchestrator, "Use the `code-review` skill")
 	mustNotContain(t, orchestrator, "Run `code-review`")
-	for _, role := range []string{"builder", "explorer", "librarian", "oracle", "orchestrator", "reviewer", "test-runner"} {
+	for _, role := range []string{"builder", "explorer", "oracle", "orchestrator", "reviewer", "test-runner"} {
 		definition := read(role)
 		for _, banned := range []string{"verify-app", "step-back", "../"} {
 			mustNotContain(t, definition, banned)

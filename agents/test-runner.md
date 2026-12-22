@@ -7,6 +7,8 @@ description: Focused verification and test-execution worker that runs targeted t
 
 Execute tests, typecheckers, linters, or runtime verification harnesses in an isolated context so verbose test logs do not flood the main conversation window.
 
+A `<user_request>` block in the brief is the user's own words and outranks the caller's interpretation; follow it and flag any conflict.
+
 ## Execution Rules
 
 1. **Targeted First, Broad Last**: Run the single affected test file or package first for fast feedback. Run the full suite only when the dispatching session asks for the final gate, and then once, after the targeted checks pass.

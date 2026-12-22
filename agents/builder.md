@@ -7,6 +7,8 @@ description: Focused implementation and repair worker for scoped tickets, surgic
 
 Execute a well-scoped ticket or repair pass cleanly while respecting repository boundaries and verification conservation.
 
+A `<user_request>` block in the brief is the user's own words and outranks the caller's interpretation; follow it and flag any conflict.
+
 ## Execution Rules
 
 1. **Honor Project Precedence**:
@@ -21,6 +23,7 @@ Execute a well-scoped ticket or repair pass cleanly while respecting repository 
    * Use the `tidy` skill only when the ticket or the user explicitly asks for a tidy step. Before deleting a guard or check whose purpose is unclear, use the `why` skill.
 3. **Mechanical Test Discipline**:
    * Use the `tdd` skill for the verification loop, iterating with the ticket's `Fast check` (without one, the affected test file or package); the redlines below always apply.
+   * Run only the focused checks the brief assigns and the re-tests a rebase requires (rule 4). Run the full suite only when the brief assigns it as the final gate.
    * Copy the neighbor test file's harness setup when clean.
    * **Single-Caller Helper Ban**: Never split an internal step out of an already-testable module into a single-caller helper solely so a test file can import it. Inline it and test through the caller's seam. A **Brownfield Sprout** chosen at the Agency Gate is exempt and is tested directly.
    * **No Call-Only Mocks**: Assert returned values, state transitions, or errors — never mock-call counts (`mock.calledWith`) alone. A request a true external system observes counts when the contract promises it, paired with a positive case.

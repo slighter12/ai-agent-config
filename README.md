@@ -12,7 +12,7 @@ A portable, language-agnostic configuration suite of **Skills**, **Always-On Ste
 3. **Task-Proportional Verification & Mechanical Heuristics**:
    * Replaces language-coupled TDD dogma with observable syntactic redlines (`Single-Caller Helper Ban`, `No Call-Only Mock Assertions`, and `Post-Green Same-Branch Test Pruning`).
 4. **Single-Window Default, Escalate Only at Smart-Zone Boundaries**:
-   * Works with zero custom agent overhead by default (Level 0), offloading noisy read-only searches to `explorer` / `librarian` / `oracle` (Level 1) and escalating to parallel git worktrees (Level 2) only for multi-ticket specs with non-overlapping write scopes.
+   * Works with zero custom agent overhead by default (Level 0), offloading noisy read-only searches to `explorer` / `oracle` (Level 1) and escalating to parallel git worktrees (Level 2) only for multi-ticket specs with non-overlapping write scopes.
 
 ## Development
 
