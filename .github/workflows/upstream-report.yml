@@ -1,0 +1,58 @@
+name: upstream-report
+
+# Lists upstream commits on the watched paths that the local catalog has not
+# been reviewed against, in one open issue labelled `upstream-report`.
+
+on:
+  schedule:
+    # Saturday 09:00 in Asia/Taipei; GitHub evaluates cron in UTC.
+    - cron: "0 1 * * 6"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-go@v7.1.0
+        with:
+          go-version-file: hooks-go/go.mod
+          cache: false
+      - id: report
+        run: go -C hooks-go run ./cmd/agent-config upstream-report --output "$RUNNER_TEMP/upstream-report.md" >> "$GITHUB_OUTPUT"
+      # The first line of the report is a marker naming the newest unreviewed
+      # commit per upstream. The issue is rewritten, and a comment posted, only
+      # when that marker changes, so a week with nothing new sends no
+      # notification.
+      - name: Sync the report issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PENDING: ${{ steps.report.outputs.pending }}
+          REPORT: ${{ runner.temp }}/upstream-report.md
+          LABEL: upstream-report
+        run: |
+          number="$(gh issue list --state open --label "$LABEL" --limit 1 --json number --jq '.[0].number // empty')"
+
+          if [ "$PENDING" -eq 0 ]; then
+            if [ -n "$number" ]; then
+              gh issue close "$number" --comment "Every upstream is reviewed through its newest commit on the watched paths."
+            fi
+            exit 0
+          fi
+
+          if [ -z "$number" ]; then
+            gh label create "$LABEL" --force --color 0e8a16 --description "Unreviewed upstream skill changes"
+            gh issue create --title "Upstream skills have unreviewed changes" --label "$LABEL" --body-file "$REPORT"
+            exit 0
+          fi
+
+          if gh issue view "$number" --json body --jq .body | grep -qxF -- "$(head -n 1 "$REPORT")"; then
+            exit 0
+          fi
+          gh issue edit "$number" --body-file "$REPORT"
+          gh issue comment "$number" --body "The report above was updated with new upstream commits."
