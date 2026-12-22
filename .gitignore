@@ -9,7 +9,8 @@ secrets/
 
 # Local configuration
 config/local.toml
-.claude/
+.claude/*
+!.claude/settings.json
 .codex/
 .scratch/
 
