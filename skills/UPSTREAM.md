@@ -75,6 +75,12 @@ The local catalog vendors the promoted runtime artifacts under upstream `skills/
 - "the operator" becomes "the user", the description drops "Use for /reframe.", and the frontmatter adds the local user-invocation controls and an `argument-hint`.
 - Local additions: the `# Reframe` heading and the read-only and untrusted-page sentences. The four steps and the closing link rule are unchanged.
 
+`skills/ketchup/` divergences from pstack `ketchup` at `6e5454d`:
+
+- Dropped: the Visuals section and every picture rule, the pointers to `/bro` and `/visualize`, the rules for grouping many items under one call, and the separate length examples. The voice sentence that followed the `/bro` pointer stays.
+- The reply rules are regrouped as three numbered parts (Open, What happened, Action items) with shortened sentences; the opening paragraph, the voice rules, and most of the gathering rules keep upstream wording.
+- The description drops "small visuals" and "Use for /ketchup.", and the frontmatter adds the local user-invocation controls.
+
 `skills/interleaving-audit/` is a local extension informed by pstack `create-formal-verification-skill` and `maintain-formal-verification-skill` (read from a local copy on 2026-12-11 whose commit was not recorded). It is new prose, not a port, so Block-Level Verbatim Stitching does not apply and it is not listed under "Files adapted from these sources":
 
 - Principles kept, restated for a reading audit: choose the target where a break harms users most and tests reach least; findings stay findings, and product code is not changed unless the user asks; replay each finding against the real code step by step and treat it as wrong until every step is shown possible; be honest about scope; tell each finding as a short sequence of steps in the code's own words with the harm in one sentence.
@@ -196,14 +202,14 @@ Category C, local additions kept on purpose:
 
 Files adapted from these sources (stitched under the rule above, not vendored):
 
-- From pstack: the design test in `skills/code-review/` and `skills/codebase-design/` (`architect`, `correct`, `principle-minimize-reader-load`), `skills/diagnosing-bugs/PERF.md` (`benchmark-checklist`, `poteto-mode/playbooks/perf-issue.md`), `skills/why/` (`why`), `skills/how/` (`how`), `skills/blast-radius/` (`blast-radius`), `skills/verify-app/` (`create-verification-skill`, `maintain-verification-skill`), `skills/unslop/` (`unslop`, `technical-writing`), the subtraction rules `skills/tidy/` applies (`principle-laziness-protocol`, `principle-subtract-before-you-add`), `skills/step-back/` (`principle-attack-the-premise`, `principle-redesign-from-first-principles`), the no-op test sentence in `skills/writing-for-agents/SKILL.md` (`no-prose`), and `skills/reframe/` (`reframe`).
+- From pstack: the design test in `skills/code-review/` and `skills/codebase-design/` (`architect`, `correct`, `principle-minimize-reader-load`), `skills/diagnosing-bugs/PERF.md` (`benchmark-checklist`, `poteto-mode/playbooks/perf-issue.md`), `skills/why/` (`why`), `skills/how/` (`how`), `skills/blast-radius/` (`blast-radius`), `skills/verify-app/` (`create-verification-skill`, `maintain-verification-skill`), `skills/unslop/` (`unslop`, `technical-writing`), the subtraction rules `skills/tidy/` applies (`principle-laziness-protocol`, `principle-subtract-before-you-add`), `skills/step-back/` (`principle-attack-the-premise`, `principle-redesign-from-first-principles`), the no-op test sentence in `skills/writing-for-agents/SKILL.md` (`no-prose`), `skills/reframe/` (`reframe`), and `skills/ketchup/` (`ketchup`).
 - From oh-my-opencode-slim: `skills/tidy/` (`simplify`), `skills/step-back/` (`step-back`), and overlay rules in `to-spec`, `implement`, `codebase-design`, `retro`, and the agent definitions (`verification-planning`, `simplify`, `step-back`, `deepwork`, `reflect`, and the orchestrator prompt).
 
 ## pstack skills not in the catalog
 
 This section accounts for all 60 skills under `pstack/skills/` at `6e5454d` (2026-12-20). The October 2026 synthesis chose mechanisms and recorded no reason per skill. Unless a row cites an earlier record, its reason was written on 2026-12-22 from the upstream text and this catalog, and does not describe what was decided in October. Check this section before proposing one of these skills again.
 
-Carried by a local skill, as the sections above record: `benchmark-checklist`, `blast-radius`, `create-verification-skill`, `how`, `maintain-verification-skill`, `reframe`, `technical-writing`, `unslop`, `why`.
+Carried by a local skill, as the sections above record: `benchmark-checklist`, `blast-radius`, `create-verification-skill`, `how`, `ketchup`, `maintain-verification-skill`, `reframe`, `technical-writing`, `unslop`, `why`.
 
 Mechanism carried, skill not added:
 
@@ -238,7 +244,7 @@ Tied to Cursor or to pstack itself:
 | `automate-me` | Uses Cursor's `create-skill` and Cursor transcripts to write a personal mode skill; `retro` turns user decisions into project rules. |
 | `arena` | Sends one task to several models and grafts the results. `docs/captures/2026-10-22-phase3-standalone-skills.md` records it as not adopted: subagents stay conditional under `AGENTS.md`. |
 | `swarm` | Fans out Cursor cloud workers by default. `implement` covers parallel building, after the user approves the plan. |
-| `ketchup-video` | Runs on top of `ketchup`, `bro`, and `visualize`, none of which are in the local catalog, and most interfaces this catalog targets cannot embed a video in a reply. |
+| `ketchup-video` | Most interfaces this catalog targets cannot embed a video in a reply, and it relies on `bro` and `visualize`, which the local catalog lacks. `ketchup` gives the same catch-up as text. |
 | `typescript-best-practices` | Rules for one language. `codebase-design` carries the language-neutral part (illegal states unrepresentable, branded primitives, schema-derived types). |
 
 Formal verification, excluded by the user:
@@ -272,7 +278,6 @@ Three principles have no local home:
 
 Not decided. These have no full local equivalent and were never put to the user:
 
-- `ketchup`: catches the user up on what changed in this chat and lists what waits on them. `handoff` writes for another agent, and `wait-what` covers only the last message.
 - `recall`: rebuilds recent working context from past chats and the shared record. Upstream reads Cursor transcript paths, so a port would need each provider's own.
 - `sharpen`: rewrites a prompt to ask for deeper work, from what a professional in the field would do. `reframe` rewrites a description with expert terms but does not deepen the task.
 
@@ -366,8 +371,9 @@ These upstream `main` commits landed between `v1.3.1` and the pinned commit. Eac
 - `step-back`
 - `interleaving-audit`
 - `reframe`
+- `ketchup`
 
-These remain outside the upstream set and are marked `local extension` in the canonical catalog. `mcp-builder-go`, `step-back`, `interleaving-audit`, and `reframe` are user-invoked (`step-back` is the user's explicit brake on a drifting task, `interleaving-audit` is a one-off audit the user starts, and `reframe` is a one-off vocabulary pass the user starts); the others are model-invoked so other skills can call them by name.
+These remain outside the upstream set and are marked `local extension` in the canonical catalog. `mcp-builder-go`, `step-back`, `interleaving-audit`, `reframe`, and `ketchup` are user-invoked (`step-back` is the user's explicit brake on a drifting task, `interleaving-audit` is a one-off audit the user starts, `reframe` is a one-off vocabulary pass the user starts, and `ketchup` runs when the user comes back to a chat); the others are model-invoked so other skills can call them by name.
 Each carries local `agents/openai.yaml` interface metadata so Codex presents a human-readable name and description.
 
 ## Required overlays
