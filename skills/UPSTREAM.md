@@ -276,10 +276,13 @@ Three principles have no local home:
 - `principle-outcome-oriented-execution` accepts planned breakage between phases. `to-spec` sequences a wide refactor as expand, migrate, contract instead.
 - `principle-experience-first` ranks user delight over implementation convenience. That is a product choice, which `grilling` puts to the user.
 
-Not decided. These have no full local equivalent and were never put to the user:
+On watch, not adopted for now:
 
-- `recall`: rebuilds recent working context from past chats and the shared record. Upstream reads Cursor transcript paths, so a port would need each provider's own.
-- `sharpen`: rewrites a prompt to ask for deeper work, from what a professional in the field would do. `reframe` rewrites a description with expert terms but does not deepen the task.
+- `recall`: rebuilds recent working context from past chats and the shared record. The user chose to try `ketchup` first: if it covers the need to catch up, `recall` is not needed. `ketchup` reads only the current chat, so reopen this if catching up across chats keeps coming up.
+
+Mechanism carried outside the skills:
+
+- `sharpen`: asks what a top professional would do that the user did not ask for, then rewrites the prompt. The skill is not adopted because the user has to remember to run it, and the need for an outside view usually goes unnoticed. The **Outside view** rule in `AGENTS.md` / `CLAUDE.md` applies that idea to every design or plan instead. Measured on 2026-12-22 on one small Go fixture, four planning tasks, two runs per arm, medium effort, one grader: answers that led with a better direction went from 0 of 8 to 5 of 8 on Sonnet and from 5 of 8 to 8 of 8 on Opus, and a one-word fix stayed a one-line change. Not carried: the prompt rewrite, naming specific methods and tools, and the ask to prototype what an experiment can settle.
 
 ## Upstream v1.3.1 Changes Adopted
 
