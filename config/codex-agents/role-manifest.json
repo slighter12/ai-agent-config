@@ -1,8 +1,5 @@
 {
   "skill_groups": {
-    "figma-design": [
-      "{{CODEX_HOME}}/skills/figma-implement-design"
-    ],
     "mcp-builder-go": [
       "{{AGENTS_HOME}}/skills/mcp-builder-go",
       "{{REPO_ROOT}}/skills/mcp-builder-go"
@@ -19,20 +16,17 @@
     },
     "explorer": {
       "disabled_skill_groups": [
-        "figma-design",
         "system-skill-installer"
       ]
     },
     "librarian": {
       "disabled_skill_groups": [
         "mcp-builder-go",
-        "figma-design",
         "system-skill-installer"
       ]
     },
     "oracle": {
       "disabled_skill_groups": [
-        "figma-design",
         "system-skill-installer"
       ]
     },
@@ -41,14 +35,12 @@
     },
     "reviewer": {
       "disabled_skill_groups": [
-        "figma-design",
         "system-skill-installer"
       ]
     },
     "test-runner": {
       "disabled_skill_groups": [
         "mcp-builder-go",
-        "figma-design",
         "system-skill-installer"
       ]
     }
