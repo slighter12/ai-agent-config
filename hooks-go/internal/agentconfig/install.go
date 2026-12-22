@@ -877,14 +877,6 @@ func (m codexRoleManifest) renderRoleSkillToggles(roleName string, replacements 
 	return out.String(), nil
 }
 
-func quoteTOMLStrings(values []string) string {
-	quoted := make([]string, 0, len(values))
-	for _, value := range values {
-		quoted = append(quoted, fmt.Sprintf("%q", value))
-	}
-	return strings.Join(quoted, ", ")
-}
-
 func renderPlaceholders(text string, replacements map[string]string) string {
 	for old, newValue := range replacements {
 		text = strings.ReplaceAll(text, old, filepath.ToSlash(newValue))
