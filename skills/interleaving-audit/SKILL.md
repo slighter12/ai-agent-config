@@ -1,6 +1,6 @@
 ---
 name: interleaving-audit
-description: Audit one risky flow by reading its code for defects that appear only when steps run in a bad order, and report each finding as a replayed step sequence.
+description: Audit one risky flow by reading its code for defects that appear only when steps run in a bad order, and report each finding as a step sequence checked against the code.
 disable-model-invocation: true
 argument-hint: "Which flow should I audit?"
 metadata:
@@ -14,7 +14,7 @@ A test runs the orders someone thought to write. Production runs the rest: two r
 
 ## Boundaries
 
-Reading only. Run no service, open no connections, and leave product code, tests, and fixes untouched unless the user asks for them. Repository history is not needed. When a fact decides a finding and the code cannot show it (how many instances run, whether reads go to a replica, how often a schedule fires, how long a run takes), ask the user, and keep the finding conditional until they answer.
+Reading only. Run no service, open no connections, and leave product code, tests, and fixes untouched unless the user asks for them. Repository history is not needed. When a fact decides a finding and the code cannot show it (how many instances run, whether reads go to a replica, how often a schedule fires, how long a run takes), ask the user, and name that fact on the finding's `Needs` line until they answer.
 
 ## Choose the target
 
@@ -35,18 +35,22 @@ Write each part down before starting the next, and cite `file:line` for every cl
    - Does this step ask for a second connection while it holds a transaction's connection, with no timeout?
    - Does this step act outside the database: a call to another service, a message published or consumed? What does the code do when that call fails or times out after the effect already happened, and can the same request or message arrive twice?
 4. **Promises.** State, one sentence each, what must always hold for users here: nothing counted twice, nothing lost, nothing processed twice, a final state stays final. Derive them from the code and its comments.
-5. **Interleavings.** For each promise, try to break it with two actors, two runs of one actor, or one actor plus a crash or failed commit at each step boundary. Use only the step boundaries from part 3. Write each candidate as a numbered sequence of steps (actor, step, `file:line`). Then replay it against the code: for every step, look for a lock, condition, unique key, or check that makes that step impossible in that order. A candidate is wrong until every step is shown possible. Drop it when one step is not, and record which step and why.
-6. **Promises that hold.** List each promise you could not break and the lock, condition, or key that holds it.
+5. **Interleavings.** For each promise, try to break it with two actors, two runs of one actor, or one actor plus a crash or failed commit at each step boundary. Use only the step boundaries from part 3. Write each candidate as a numbered sequence of steps (actor, step, `file:line`). Then check it against the code by reading: for every step, look for a lock, condition, unique key, or check that makes that step impossible in that order. A candidate is wrong until every step is shown possible. Drop it when one step is not, and record which step and why.
+6. **Promises that hold.** List each promise you could not break and the lock, condition, or key that holds it. Say how far the reading reached: one process or several, which failures were tried.
 
 The audit is complete when every promise from part 4 appears in a surviving finding, in part 6, or in both.
 
 ## Report
 
-- **Findings**: for each, the step sequence in the code's words with `file:line`, the harm in one sentence, the condition it needs in practice (two instances, a run longer than the schedule interval, a failed commit), and its status: **confirmed** (every step and trigger condition is established from the code) or **conditional** (depends on a deployment or runtime fact only the user knows; name that fact). For example: "1. Run A reads `last_order_id` (`settle_orders.go:41`) before it takes the lock. 2. Run B takes the lock, settles orders 101 to 200, saves `last_order_id = 200`, and releases the lock. 3. Run A takes the lock and settles from 101 again. Harm: orders 101 to 200 are settled twice. Needs: a run that outlasts the schedule interval. Status: conditional (whether a run can outlast the schedule interval)."
-- **Replay**: which code each finding was replayed against, step by step, showing why each step can happen in that order.
-- **Dropped**: each candidate dropped on replay, with the step that cannot happen and the reason.
-- **Holds**: each promise that held, and why.
-- **Questions**: the facts only the user can supply, and which findings each answer confirms or clears.
+- **Findings**: open the section with one sentence saying how the findings were established. This audit runs nothing, so that sentence is "All findings below are read from code; nothing was run." Mark a single finding `reproduced by running` only for a run the user supplied that showed the harm next to a control that did not. Then, for each finding, the step sequence in the code's words with `file:line`, the harm in one sentence, and one line:
+  - `Needs:` the concrete events that must occur for this order to happen, in plain words (one failed write, a reply lost after the other side accepted the request, a second instance, a run longer than the schedule interval). When one of them is a fact the code cannot show, add the question that settles it.
+
+  Give a finding no status word and no verdict (confirmed, conditional, likely, severe). A finding says the code does not prevent this order; it does not say the order happens, and the `Needs` line is what tells the reader how far away it is. List findings in order of how little they need, starting with those ordinary operation meets without any fault. For example: "1. Run A reads `last_order_id` (`settle_orders.go:41`) before it takes the lock. 2. Run B takes the lock, settles orders 101 to 200, saves `last_order_id = 200`, and releases the lock. 3. Run A takes the lock and settles from 101 again. Harm: orders 101 to 200 are settled twice. Needs: a run that outlasts the schedule interval (can one?)."
+- **Checked against code**: which code each finding was read against, step by step, showing why each step can happen in that order.
+- **Dropped**: each candidate dropped on that check, with the step that cannot happen and the reason.
+- **Holds**: open the section with "The promises below were not broken by this reading of the code; they are not shown unbreakable." Then each promise that held, the lock, condition, or key that holds it, and how far the reading reached.
+- **Questions**: the facts only the user can supply, and which findings each answer clears or leaves standing.
+- **Worth a test**: the findings whose order a test could force, for the user to hand to the `tdd` or `diagnosing-bugs` skill. This audit writes no test.
 - **Scope**: the flow, actors, and files read, and what was left out.
 
 Say what the report is not. It is not a proof: it covers the orders this reading found, and a different reader may find a different set. It does not guard future changes; that takes fixes and tests, which the user decides on and this audit does not make.
