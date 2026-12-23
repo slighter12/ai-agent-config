@@ -1,6 +1,7 @@
 package integration_test
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"sort"
@@ -152,4 +153,43 @@ func TestAgentDefinitionsLeaveSharedRulesToSteeringFile(t *testing.T) {
 	}
 	mustContain(t, readFile(t, filepath.Join(repoRoot, "agents", "builder.md")), "Commit or rebase only on the user approval the brief quotes verbatim")
 	mustContain(t, readFile(t, filepath.Join(repoRoot, "agents", "orchestrator.md")), "only through `/implement`")
+}
+
+// A skill path in the shipped role manifest must point at something every
+// install has: a skill this repository ships (directly, or through the
+// AGENTS_HOME symlink the installer creates) or a Codex-managed system skill.
+// A path to a skill that exists on one machine only is rejected here.
+func TestCodexRoleManifestSkillPathsResolve(t *testing.T) {
+	repoRoot := filepath.Clean(filepath.Join("..", ".."))
+	var manifest struct {
+		SkillGroups map[string][]string `json:"skill_groups"`
+	}
+	raw := readFile(t, filepath.Join(repoRoot, "config", "codex-agents", "role-manifest.json"))
+	if err := json.Unmarshal([]byte(raw), &manifest); err != nil {
+		t.Fatal(err)
+	}
+	if len(manifest.SkillGroups) == 0 {
+		t.Fatal("role manifest holds no skill groups")
+	}
+	for group, paths := range manifest.SkillGroups {
+		for _, path := range paths {
+			if name, ok := strings.CutPrefix(path, "{{CODEX_HOME}}/skills/.system/"); ok {
+				if name == "" || strings.Contains(name, "/") {
+					t.Errorf("skill group %q: %q is not a single Codex system skill", group, path)
+				}
+				continue
+			}
+			name, ok := strings.CutPrefix(path, "{{REPO_ROOT}}/skills/")
+			if !ok {
+				name, ok = strings.CutPrefix(path, "{{AGENTS_HOME}}/skills/")
+			}
+			if !ok || name == "" || strings.Contains(name, "/") {
+				t.Errorf("skill group %q: %q must be {{REPO_ROOT}}/skills/<name>, {{AGENTS_HOME}}/skills/<name>, or {{CODEX_HOME}}/skills/.system/<name>", group, path)
+				continue
+			}
+			if _, err := os.Stat(filepath.Join(repoRoot, "skills", name, "SKILL.md")); err != nil {
+				t.Errorf("skill group %q: %q names a skill this repository does not ship: %v", group, path, err)
+			}
+		}
+	}
 }
