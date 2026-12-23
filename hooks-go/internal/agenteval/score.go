@@ -11,7 +11,8 @@ import "math"
 // not for cases nobody wrote.
 func (s *Summary) score() {
 	const z = 1.96
-	s.Verdict = Inconclusive
+	// Without a scored trial, any difference is possible.
+	s.Verdict, s.Low, s.High = Inconclusive, -1, 1
 	var raw, adjusted, variance, scored float64
 	for _, c := range s.Cases {
 		basePassed, baseTotal := c.Base.scored()

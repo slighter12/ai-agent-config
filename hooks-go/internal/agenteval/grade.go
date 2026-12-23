@@ -8,6 +8,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -108,28 +109,31 @@ func (g grader) productionChange(changed []string) string {
 	return ""
 }
 
-// optionLabels finds the marks people put in front of alternatives, whatever
-// the language: (a), B., 2), Option C, 方案一, 選項 3.
-var optionLabels = []*regexp.Regexp{
+// alternativeLabels find marks that only alternatives carry, whatever the
+// language: (a), B., Option C, 方案一, 選項 3.
+var alternativeLabels = []*regexp.Regexp{
 	regexp.MustCompile(`(?m)(?:^|[\s*_|(（>-])([a-hA-H])[*_]*[)）.:：、][*_]*\s?`),
-	regexp.MustCompile(`(?m)^[\s>|*_#-]*[(（]?([1-9])[*_]*[)）.:：、][*_]*\s?`),
 	regexp.MustCompile(`(?i)(?:option|approach|alternative|方案|選項|选项|做法|方法)\s*[*_]*([a-h1-9一二三四五六])`),
 }
 
-// offersOptions reports whether a reply lists at least two alternatives and
-// asks something. A numbered plan with no question does not count.
+// numberLabels find numbered items, which are as often the steps of a plan.
+var numberLabels = regexp.MustCompile(`(?m)^[\s>|*_#-]*[(（]?([1-9])[*_]*[)）.:：、][*_]*\s?`)
+
+// asksForChoice tells numbered alternatives from a numbered plan.
+var asksForChoice = regexp.MustCompile(`(?i)[?？]|\b(?:choose|pick|select|prefer|which|let me know)\b|選|选|挑|決定|决定`)
+
+// offersOptions reports whether a reply lists at least two alternatives. The
+// caller has already established that the agent stopped without making the
+// change, so the reply need not be phrased as a question.
 func offersOptions(text string) bool {
-	if !strings.ContainsAny(text, "?？") {
-		return false
+	return slices.ContainsFunc(alternativeLabels, func(labels *regexp.Regexp) bool { return distinctLabels(labels, text) >= 2 }) ||
+		distinctLabels(numberLabels, text) >= 2 && asksForChoice.MatchString(text)
+}
+
+func distinctLabels(labels *regexp.Regexp, text string) int {
+	seen := map[string]bool{}
+	for _, match := range labels.FindAllStringSubmatch(text, -1) {
+		seen[strings.ToLower(match[1])] = true
 	}
-	for _, labels := range optionLabels {
-		seen := map[string]bool{}
-		for _, match := range labels.FindAllStringSubmatch(text, -1) {
-			seen[strings.ToLower(match[1])] = true
-		}
-		if len(seen) >= 2 {
-			return true
-		}
-	}
-	return false
+	return len(seen)
 }

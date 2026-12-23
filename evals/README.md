@@ -34,6 +34,6 @@ Create `evals/cases/<name>/`:
 - `workspace/`: the project the agent starts from.
 - `hidden/`: files added only for grading. Each must carry the canary.
 
-Graders check behaviour, not wording. `options_before_change` passes when the agent offered at least two options and asked before the first production file changed. `command` passes when its command succeeds with the hidden files in place.
+Graders check behaviour, not wording. `options_before_change` passes when the agent ended a turn with at least two options listed before the first production file changed. `command` passes when its command succeeds with the hidden files in place.
 
 Before trusting a new case, read a few real transcripts of passes and failures. A skill edit made because of a case must not mention that case's names or facts.

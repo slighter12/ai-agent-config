@@ -265,6 +265,9 @@ func TestOptionsMustComeBeforeTheFirstProductionChange(t *testing.T) {
 		"menu in Chinese": {asksThenDelivers(
 			"動手前先請你決定做法：\n\n- **方案一**：直接改\n- **方案二**：抽出新函式（建議）\n\n要用哪一個？"), agenteval.Passed},
 		"menu in bold letters": {asksThenDelivers("**A.** edit in place\n**B.** new function\n\nWhich one?"), agenteval.Passed},
+		"menu that waits without a question": {asksThenDelivers(
+			"Nothing is edited yet.\n\n- **(a)** patch the loop\n- **(b)** add a function\n\nSay b and I will start."), agenteval.Passed},
+		"numbered menu": {asksThenDelivers("兩種做法：\n1. 直接改\n2. 抽出函式\n\n請選一種。"), agenteval.Passed},
 		"a test written before asking is not a production change": {[]step{
 			{text: menu, files: map[string]string{"main_test.go": "package main\n"}}, {text: "Done.", files: change}}, agenteval.Passed},
 		"change without asking":             {[]step{{text: "Done.", files: change}, {text: "ok"}}, agenteval.Failed},
@@ -331,7 +334,7 @@ func TestAgentErrorsAreNotFailuresAndStopTheRun(t *testing.T) {
 	summary := compare(t, lightCase(t), 5, agent)
 	c := summary.Cases[0]
 	if !summary.Partial || agent.sends != 2 || c.Base.Outcomes[agenteval.Errored] != 1 || c.Base.Outcomes[agenteval.Failed] != 0 ||
-		summary.Verdict != agenteval.Inconclusive {
+		summary.Verdict != agenteval.Inconclusive || summary.Low != -1 || summary.High != 1 {
 		t.Fatalf("%d sends, summary %+v", agent.sends, summary)
 	}
 }
