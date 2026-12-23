@@ -60,6 +60,8 @@ func run(config agentconfig.Config, command string, args []string) error {
 		return runPackageSkill(args)
 	case "upstream-report":
 		return runUpstreamReport(args, config.RepoRoot)
+	case "eval":
+		return runEval(args, config.RepoRoot)
 	default:
 		return fmt.Errorf("unknown command %q", command)
 	}
@@ -216,6 +218,7 @@ func usage() {
 	fmt.Fprintf(flag.CommandLine.Output(), "  validate-skills <skills-directory>\n")
 	fmt.Fprintf(flag.CommandLine.Output(), "  package-skill <skill-directory> [output-directory]\n")
 	fmt.Fprintf(flag.CommandLine.Output(), "  upstream-report [--output <file>]\n")
+	fmt.Fprintf(flag.CommandLine.Output(), "  eval --base <ref|dir:path> --candidate <ref|dir:path> [options]\n")
 	fmt.Fprintf(flag.CommandLine.Output(), "\n")
 	flag.PrintDefaults()
 }

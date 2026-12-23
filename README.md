@@ -17,3 +17,5 @@ A portable, language-agnostic configuration suite of **Skills**, **Always-On Ste
 ## Development
 
 Run `scripts/check.sh` before committing; CI runs it on Linux and macOS.
+
+To measure whether a change to the rules or skills alters agent behaviour, see [evals/README.md](evals/README.md).
