@@ -15,7 +15,7 @@ The local catalog vendors the promoted runtime artifacts under upstream `skills/
 ## Architectural influences
 
 * [`cursor/plugins/pstack`](https://github.com/cursor/plugins/tree/main/pstack/skills) (`@poteto` / Lauren Tan; read at `d457567332aa6989e753ea289f30ea2bfbc80bc0`; license `LICENSES/pstack-MIT.txt`; later commits reviewed through `688d288` on 2026-12-18; `2f87c85`, which shortened the skill texts, is adopted as the sections below record; `bf0c7cd` adopted on 2026-12-10 for `why`, `how`, `blast-radius`, and `PERF.md`; the `architect` change in `2f87c85` adopted on 2026-12-11): Agent-First Local Legibility, Boundary Discipline (Deterministic Core / Thin Effectful Shell), Task-Proportional Verification (`Prove It Works`), and 5 Layers of Correction.
-* [`alvinunreal/oh-my-opencode-slim`](https://github.com/alvinunreal/oh-my-opencode-slim) (read at `e0a513368ff55b4ea7a25e148d75945c4d34a434`; license `LICENSES/oh-my-opencode-slim-MIT.txt`; later commits reviewed through `a598a26` on 2026-10-22 with nothing adopted, since `src/skills/` was unchanged): Lightweight role boundaries, Evidence Paths (`verification-planning`), and Surgical Changes.
+* [`alvinunreal/oh-my-opencode-slim`](https://github.com/alvinunreal/oh-my-opencode-slim) (read at `e0a513368ff55b4ea7a25e148d75945c4d34a434`; license `LICENSES/oh-my-opencode-slim-MIT.txt`; later commits reviewed through `a598a26` on 2026-10-22 with nothing adopted, since `src/skills/` was unchanged; agent prompts reviewed from `282d5f26` through `e1980a25` on 2026-12-21, as _oh-my-opencode-slim agent prompts_ below records): Lightweight role boundaries, Evidence Paths (`verification-planning`), and Surgical Changes.
 
 **Block-Level Verbatim Stitching**: a port or re-sync keeps each source block's exact wording and concrete examples inside its section. Edits are limited to the seams between sources and to the overlays this file lists (authorization and read-only gates, Single-Window dispatch, the `Verified` / `Not verified` / `Inconclusive` verdicts, `use the <name> skill` pointers, concrete triggers, and the local label format). Every other change is a divergence and is listed below its file. Paraphrasing a whole file in new words is not a port. Every file listed under "Files adapted from these sources" was first ported as a rewrite and is now re-synced under this rule.
 
@@ -68,11 +68,24 @@ The local catalog vendors the promoted runtime artifacts under upstream `skills/
 - Pointer: "Write it through `unslop`" becomes "Use the `unslop` skill on the writeup". Steps 1 and 4 follow `bf0c7cd`, which dropped both `why` references.
 - Local additions: the `code-review` and plan sentences in the intro, the inline confirmed-target (`docs/agents/issue-tracker.md`) and safe-git flags (`--no-pager`, `--no-ext-diff`, `--no-textconv`) in step 1 kept after dropping the `why` step 2 pointer, "Also check retries, concurrent callers, and configuration keys" in step 3, and "secrets" in the stripping line. Labels use `**Label**: text`.
 
+`skills/writing-for-agents/SKILL.md` adapts pstack `no-prose` (added in `aa9d1df`, unchanged at `6e5454d`) as one sentence after the no-op test: paired runs that differ only in the sentence, at least two runs per arm, a keep rule fixed before running, and grading from transcripts and diffs. Not adopted: the skill itself, its file inventory and byte counts, the three-condition design with three replicates, the cross-vendor judge, and its dependence on `poteto-mode` and `arena`. Enforce-first deletion is already in `retro`.
+
+`skills/reframe/` divergences from pstack `reframe` at `6e5454d` (added in `2dd5c0c`, last changed in `9e278fe`):
+
+- "the operator" becomes "the user", the description drops "Use for /reframe.", and the frontmatter adds the local user-invocation controls and an `argument-hint`.
+- Local additions: the `# Reframe` heading and the read-only and untrusted-page sentences. The four steps and the closing link rule are unchanged.
+
+`skills/ketchup/` divergences from pstack `ketchup` at `6e5454d`:
+
+- Dropped: the Visuals section and every picture rule, the pointers to `/bro` and `/visualize`, the rules for grouping many items under one call, and the separate length examples. The voice sentence that followed the `/bro` pointer stays.
+- The reply rules are regrouped as three numbered parts (Open, What happened, Action items) with shortened sentences; the opening paragraph, the voice rules, and most of the gathering rules keep upstream wording.
+- The description drops "small visuals" and "Use for /ketchup.", and the frontmatter adds the local user-invocation controls.
+
 `skills/interleaving-audit/` is a local extension informed by pstack `create-formal-verification-skill` and `maintain-formal-verification-skill` (read from a local copy on 2026-12-11 whose commit was not recorded). It is new prose, not a port, so Block-Level Verbatim Stitching does not apply and it is not listed under "Files adapted from these sources":
 
-- Principles kept, restated for a reading audit: choose the target where a break harms users most and tests reach least; findings stay findings, and product code is not changed unless the user asks; replay each finding against the real code step by step and treat it as wrong until every step is shown possible; be honest about scope; tell each finding as a short sequence of steps in the code's own words with the harm in one sentence.
+- Principles kept, restated for a reading audit: choose the target where a break harms users most and tests reach least; findings stay findings, and product code is not changed unless the user asks; check each finding against the real code step by step, by reading where pstack replays by running, and treat it as wrong until every step is shown possible; be honest about scope; tell each finding as a short sequence of steps in the code's own words with the harm in one sentence.
 - Not adopted: models, model checkers and provers, the able-to-fail and rerun requirements, sync commits and coverage records, generated project-local verify skills, and the maintenance loop. The audit is one-off and leaves only a report.
-- Local additions: the six-part reading method (actors, shared state, steps with `SKILL.md`'s step 3 checks, promises, interleavings, promises that hold), the Boundaries section, the user-only deployment questions, and the When not to use pointer to `code-review`.
+- Local additions: the six-part reading method (actors, shared state, steps with `SKILL.md`'s step 3 checks, promises, interleavings, promises that hold), the Boundaries section, the user-only deployment questions, the When not to use pointer to `code-review`, and the report wording: no status word or verdict on a finding, a `Needs` line naming the concrete events it takes, one sentence opening Findings and Holds that says they were read from code and nothing was run, findings ordered by how little they need, how far the reading reached for each promise that held, and a Worth a test list handed to `tdd` or `diagnosing-bugs`.
 
 `skills/how/` divergences from pstack `how` at `bf0c7cd`, which made the skill one file and deleted `how/references/`:
 
@@ -189,8 +202,87 @@ Category C, local additions kept on purpose:
 
 Files adapted from these sources (stitched under the rule above, not vendored):
 
-- From pstack: the design test in `skills/code-review/` and `skills/codebase-design/` (`architect`, `correct`, `principle-minimize-reader-load`), `skills/diagnosing-bugs/PERF.md` (`benchmark-checklist`, `poteto-mode/playbooks/perf-issue.md`), `skills/why/` (`why`), `skills/how/` (`how`), `skills/blast-radius/` (`blast-radius`), `skills/verify-app/` (`create-verification-skill`, `maintain-verification-skill`), `skills/unslop/` (`unslop`, `technical-writing`), the subtraction rules `skills/tidy/` applies (`principle-laziness-protocol`, `principle-subtract-before-you-add`), and `skills/step-back/` (`principle-attack-the-premise`, `principle-redesign-from-first-principles`).
+- From pstack: the design test in `skills/code-review/` and `skills/codebase-design/` (`architect`, `correct`, `principle-minimize-reader-load`), `skills/diagnosing-bugs/PERF.md` (`benchmark-checklist`, `poteto-mode/playbooks/perf-issue.md`), `skills/why/` (`why`), `skills/how/` (`how`), `skills/blast-radius/` (`blast-radius`), `skills/verify-app/` (`create-verification-skill`, `maintain-verification-skill`), `skills/unslop/` (`unslop`, `technical-writing`), the subtraction rules `skills/tidy/` applies (`principle-laziness-protocol`, `principle-subtract-before-you-add`), `skills/step-back/` (`principle-attack-the-premise`, `principle-redesign-from-first-principles`), the no-op test sentence in `skills/writing-for-agents/SKILL.md` (`no-prose`), `skills/reframe/` (`reframe`), and `skills/ketchup/` (`ketchup`).
 - From oh-my-opencode-slim: `skills/tidy/` (`simplify`), `skills/step-back/` (`step-back`), and overlay rules in `to-spec`, `implement`, `codebase-design`, `retro`, and the agent definitions (`verification-planning`, `simplify`, `step-back`, `deepwork`, `reflect`, and the orchestrator prompt).
+
+## pstack skills not in the catalog
+
+This section accounts for all 60 skills under `pstack/skills/` at `6e5454d` (2026-12-20). The October 2026 synthesis chose mechanisms and recorded no reason per skill. Unless a row cites an earlier record, its reason was written on 2026-12-22 from the upstream text and this catalog, and does not describe what was decided in October. Check this section before proposing one of these skills again.
+
+Carried by a local skill, as the sections above record: `benchmark-checklist`, `blast-radius`, `create-verification-skill`, `how`, `ketchup`, `maintain-verification-skill`, `reframe`, `technical-writing`, `unslop`, `why`.
+
+Mechanism carried, skill not added:
+
+| pstack skill | Where the mechanism lives | Why there is no separate skill |
+| --- | --- | --- |
+| `architect` | `codebase-design`, `DESIGN-IT-TWICE.md` | `codebase-design` already owns design before code. |
+| `correct` | `retro` (Make the Mistake Impossible) | `retro` already owns turning repeated mistakes into checks. |
+| `reflect` | `retro` | Same job: mine a session for durable changes and wait for approval. |
+| `interrogate` | `code-review` (intent first, finding filters) | Review stays in one skill. Several models attacking one change is not adopted, for the reason given for `arena`. |
+| `no-comments` | `code-review` (Narrating Comments) | One review smell covers it; upstream needs a dedicated `comment-sicko` agent. |
+| `no-prose` | `writing-for-agents` (no-op test), `retro` | See the `writing-for-agents` paragraph above. |
+| `figure-it-out` | `wayfinder`, `to-spec`, `implement` | Those three already plan, slice, and verify large work. |
+| `show-me-your-work` | none now | `implement` carried its decision log until `83eef39` (2026-12-17) removed it: decisions made during a run stay in the tickets, which builders and reviewers already read. |
+| `poteto-mode` | `grilling` (what to ask and what to look up), `pr`, `diagnosing-bugs/PERF.md` | The rest is one author's working style plus Cursor-specific playbooks; standing rules here live in `AGENTS.md` / `CLAUDE.md`. |
+
+Same job as a skill already here:
+
+| pstack skill | Local skill | Difference |
+| --- | --- | --- |
+| `tdd` | `tdd` | The local one comes from `mattpocock/skills`; two skills cannot share a name. |
+| `teach` | `teach`, `how`, `why` | Upstream blends `how` and `why` into one explanation; local `teach` is a multi-session course under the same name. |
+| `bro` | `wait-what` | Both re-pitch the last message in plain words. |
+| `in-your-own-words` | `grilling`, `step-back` | `grilling` records the goals and `step-back` restates them as part of their own steps. |
+
+Tied to Cursor or to pstack itself:
+
+| pstack skill | Why not |
+| --- | --- |
+| `setup-pstack` | Writes the Cursor rule that picks a model per pstack role; no local skill reads it. |
+| `poteto-help` | Help for pstack; `ask-matt` routes this catalog. |
+| `make-bot-ui` | Builds a page that wakes a Grok Bot through a Cursor webhook. |
+| `automate-me` | Uses Cursor's `create-skill` and Cursor transcripts to write a personal mode skill; `retro` turns user decisions into project rules. |
+| `arena` | Sends one task to several models and grafts the results. `docs/captures/2026-10-22-phase3-standalone-skills.md` records it as not adopted: subagents stay conditional under `AGENTS.md`. |
+| `swarm` | Fans out Cursor cloud workers by default. `implement` covers parallel building, after the user approves the plan. |
+| `ketchup-video` | Most interfaces this catalog targets cannot embed a video in a reply, and it relies on `bro` and `visualize`, which the local catalog lacks. `ketchup` gives the same catch-up as text. |
+| `typescript-best-practices` | Rules for one language. `codebase-design` carries the language-neutral part (illegal states unrepresentable, branded primitives, schema-derived types). |
+
+Formal verification, excluded by the user:
+
+| pstack skill | Record |
+| --- | --- |
+| `create-formal-verification-skill`, `maintain-formal-verification-skill` | `interleaving-audit` takes a reading audit from them instead; it is one-off, not a proof, and guards no later change. Issue 6 records a blind test on 10 small changes, one run per arm: the TLA+ route flagged 2 of 8 harmful changes in about 40 minutes, and an agent reading the diff flagged 8 of 8 in about 9. In PR 7, two readers without a checker each reproduced the five ordering findings the TLA+ model had produced. The samples are small, and the records say so. |
+| `statechart` | Draws and checks TLA+ models or Lean 4 proofs, so it needs the models and toolchains the audit avoids. No separate reason was recorded, and its Lean 4 half was never measured here. |
+
+Principle skills: none of the 24 is added as its own skill. `docs/skill-routing-eval.md` sets a design limit of 1 to 2 loaded skills per prompt, because rules spread over several small principle skills get dropped when they do not load together. The parts this catalog uses live in the skill that needs them:
+
+| `principle-*` | Local home |
+| --- | --- |
+| `attack-the-premise`, `fix-root-causes` | `diagnosing-bugs`; the first is also in `step-back` |
+| `redesign-from-first-principles` | `step-back` |
+| `boundary-discipline`, `foundational-thinking`, `laziness-protocol`, `minimize-reader-load`, `model-the-domain`, `subtract-before-you-add`, `type-system-discipline` | `codebase-design`; `tidy` applies the subtraction rules |
+| `exhaust-the-design-space` | `DESIGN-IT-TWICE.md`, `prototype` |
+| `build-the-lever`, `migrate-callers-then-delete-legacy-apis`, `sequence-verifiable-units` | `to-spec` |
+| `separate-before-serializing-shared-state` | `implement` (Collision Guard), `codebase-design` (The Lock Reflex) |
+| `test-behavior-not-implementation` | `tdd` |
+| `explain-the-number` | `diagnosing-bugs/PERF.md` |
+| `make-operations-idempotent` | `code-review` (`FULL_REVIEW.md`), as a review question |
+| `encode-lessons-in-structure` | `retro` |
+| `prove-it-works`, `guard-the-context-window` | `AGENTS.md` / `CLAUDE.md` (Honest verification, Subagents) |
+
+Three principles have no local home:
+
+- `principle-never-block-on-the-human` tells the agent to proceed on reversible work without asking. `AGENTS.md` / `CLAUDE.md` require approval for several reversible actions, such as commits and branches.
+- `principle-outcome-oriented-execution` accepts planned breakage between phases. `to-spec` sequences a wide refactor as expand, migrate, contract instead.
+- `principle-experience-first` ranks user delight over implementation convenience. That is a product choice, which `grilling` puts to the user.
+
+On watch, not adopted for now:
+
+- `recall`: rebuilds recent working context from past chats and the shared record. The user chose to try `ketchup` first: if it covers the need to catch up, `recall` is not needed. `ketchup` reads only the current chat, so reopen this if catching up across chats keeps coming up.
+
+Mechanism carried outside the skills:
+
+- `sharpen`: asks what a top professional would do that the user did not ask for, then rewrites the prompt. The skill is not adopted because the user has to remember to run it, and the need for an outside view usually goes unnoticed. The **Outside view** rule in `AGENTS.md` / `CLAUDE.md` applies that idea to every design or plan instead. Measured on 2026-12-22 on one small Go fixture, four planning tasks, two runs per arm, medium effort, one grader: answers that led with a better direction went from 0 of 8 to 5 of 8 on Sonnet and from 5 of 8 to 8 of 8 on Opus, and a one-word fix stayed a one-line change. Not carried: the prompt rewrite, naming specific methods and tools, and the ask to prototype what an experiment can settle.
 
 ## Upstream v1.3.1 Changes Adopted
 
@@ -270,6 +362,19 @@ These upstream `main` commits landed between `v1.3.1` and the pinned commit. Eac
 - Not taken: `255351f` (`## Parent (optional)`), because every local hosted ticket has its spec issue as parent; and `59db609` ("File issues only into the user's own repo", for forks where `gh` defaults to the upstream parent), because the local contract already requires the confirmed repository selector on every request and never lets `gh` infer the repository.
 - Reviewed through `61703f8` on 2026-12-18 with nothing to take: `e8b5b03` (`ask-matt` on-ramp count; the local file has no on-ramp prose), `257dd28` (wording the local files do not carry), and `1320975`, which removed `setup-pre-commit`, a skill this catalog never promoted. Upstream's stated reason for the removal: its last step staged and committed every changed file, sweeping unrelated work in progress into the commit (issue 1597).
 
+## oh-my-opencode-slim agent prompts
+
+The role files in `agents/` first appeared in `52a5842` (2026-08-12), when upstream was at `282d5f26`. On 2026-12-21 the prompts in `src/agents/` (`role-prompts.ts`, `role-descriptions.ts`, `orchestrator.ts`) were compared from `282d5f26` through `e1980a25`.
+
+- Taken: `0d50029e` (`librarian` merged into `explorer`). Both roles were read-only and many questions span the repository and a third-party library. `explorer` now carries both output contracts; `research`, `grilling`, `ask-matt`, `README.md`, the Codex role manifest, and the contract tests no longer name `librarian`.
+- Taken: `6dd84696` (a user-dictated request goes verbatim in a `<user_request>` block that outranks the caller's interpretation, with conflicts flagged). It is one item of the dispatch brief in the Subagents rule of `AGENTS.md` / `CLAUDE.md`. The brief lives there rather than in `agents/orchestrator.md` because the top-level session writes every brief, and OpenCode and Antigravity install no role files.
+- Taken as a principle: `6fa87082` (each routing line names the skills that specialist can load). Upstream removed that prompt text in `bacf43f5` (2026-11-22) when it moved routing into native agent descriptions and permissions. Locally the dispatch brief carries the needed text of any skill the subagent cannot load.
+- Taken: `48a4080d` (lanes run focused checks; the final check runs once at the settled state, through a test-execution specialist when useful). `builder` runs the focused checks its brief assigns and the re-tests a rebase requires, and the final gate runs once on the settled integration tip, through `test-runner` when its log would flood the window.
+- Taken for repairs before merge: "repair through the same child, never a fresh lane" from the current orchestrator prompt. `implement` step 6 and `orchestrator` return a defect found before merge to the same builder. Not taken for the step 7 repair after the integration review: its findings can span tickets built by different builders, so a fresh builder with consolidated scope stays the rule, resuming a prior builder only when the repair needs state that lives in it.
+- Taken: `3ab4c82e` (context-heavy docs, changelogs, and PR text stay with the session that holds the context). It is one item of the dispatch brief.
+- Taken in part: review as an `oracle` escalation. Only the trigger is taken: after two failed fixes on one ticket, `implement` step 6 asks a read-only `oracle` for the root cause before changing the slice boundary or the approach, and `oracle` is not a routine reviewer. The local `reviewer` stays, because `code-review` needs a read-only pass executor for large diffs; it now runs the one pass its brief names (axis, base, and target, including WIP).
+- Not synced: `council`, `councillor`, `observer`, `designer` (the local `page-designer` is retired), and OpenCode runtime machinery (the v2 host, board, wake, permission matrices, and marketplace).
+
 ## Local extensions
 
 - `mcp-builder-go`
@@ -281,8 +386,10 @@ These upstream `main` commits landed between `v1.3.1` and the pinned commit. Eac
 - `unslop`
 - `step-back`
 - `interleaving-audit`
+- `reframe`
+- `ketchup`
 
-These remain outside the upstream set and are marked `local extension` in the canonical catalog. `mcp-builder-go`, `step-back`, and `interleaving-audit` are user-invoked (`step-back` is the user's explicit brake on a drifting task, and `interleaving-audit` is a one-off audit the user starts); the others are model-invoked so other skills can call them by name.
+These remain outside the upstream set and are marked `local extension` in the canonical catalog. `mcp-builder-go`, `step-back`, `interleaving-audit`, `reframe`, and `ketchup` are user-invoked (`step-back` is the user's explicit brake on a drifting task, `interleaving-audit` is a one-off audit the user starts, `reframe` is a one-off vocabulary pass the user starts, and `ketchup` runs when the user comes back to a chat); the others are model-invoked so other skills can call them by name.
 Each carries local `agents/openai.yaml` interface metadata so Codex presents a human-readable name and description.
 
 ## Required overlays
@@ -316,5 +423,5 @@ The only vendored executable templates are:
 1. Fetch the upstream commit into a temporary directory and compare only the promoted runtime directories.
 2. Apply upstream body, reference, sidecar, and runtime-template changes before reapplying the overlays above.
 3. Reconcile additions, removals, renames, invocation changes, and router flow changes explicitly. For a rename or retirement, update `config/retired-skills.json`; the installer and `validate-skills` consume that manifest, and routing evaluation asserts the validator-backed invariant without duplicating its names.
-4. Update this pin, the canonical catalog, routing evaluation, sync capture, and license when needed.
+4. Update this pin, the canonical catalog, routing evaluation, sync capture, and license when needed. Set the upstream's `reviewedCommit` in `config/upstreams.json` to the commit reviewed through; the weekly `upstream-report` workflow lists the commits on the watched paths after it in one issue labelled `upstream-report`, and `agent-config upstream-report` prints the same report locally.
 5. Run the full Go suite, `scripts/check_go_targets.sh`, catalog validation, shell syntax checks (`sh -n` on `skills/*/scripts/*.sh` and `bash -n` on `skills/wizard/template.sh`), and `git diff --check`. The cross-target build is required whenever `hooks-go` build-tagged code changes: it is the only check that links the per-`GOOS` `openat` bridges in `internal/securepath`.

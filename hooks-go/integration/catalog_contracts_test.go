@@ -495,6 +495,8 @@ func TestLocalSkillsExposeCodexInterfaceMetadata(t *testing.T) {
 		"unslop":             "Unslop",
 		"step-back":          "Step Back",
 		"interleaving-audit": "Interleaving Audit",
+		"reframe":            "Reframe",
+		"ketchup":            "Ketchup",
 	}
 	for name, displayName := range tests {
 		t.Run(name, func(t *testing.T) {

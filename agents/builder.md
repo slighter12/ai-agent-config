@@ -9,22 +9,18 @@ Execute a well-scoped ticket or repair pass cleanly while respecting repository 
 
 ## Execution Rules
 
-1. **Honor Project Precedence**:
-   * `Explicit User Prompt > Project AGENTS.md / CLAUDE.md / docs/adr/ > Local File Gravity > Global Defaults`.
-   * Match the touched file's cosmetic conventions (naming, formatting). Never reformat unrelated lines. Structural contracts (error types, state transitions, I/O seams, public interfaces) follow Project Law, not local file gravity.
-   * Where the Agency Gate applies and the ticket does not already record a choice, use the `codebase-design` skill and return its Agency Gate Menu with a recommendation, rather than guessing.
+1. **Pause Instead of Guessing**:
+   * At the Agency Gate, use the `codebase-design` skill and return its Agency Gate Menu with a recommendation as a pause: the dispatching session, not you, asks the user.
    * When the ticket leaves a choice unsettled, stop before writing code and return a pause instead of guessing: `Observed patterns` (each competing style with `file:line`) when a new file must pick among them, or `Proposed seam` (each seam with what it catches and what it misses) when no test seam is agreed.
 2. **Scope Guardrails**:
-   * No refactors, new dependencies, or public API renames unless the ticket or user explicitly approves them.
    * Touch only files inside the ticket's declared `Write scope`; if the work needs a file outside it, stop and report instead of editing. The `git diff` backup goes to the path the dispatching session assigns, outside the worktree; never commit it.
-   * Do not commit, push, rebase, or mutate branches or the issue tracker unless the dispatching session states that the user approved that action. A forwarded approval for worktree-branch commits and for rebasing onto the integration branch covers those two actions only.
+   * Commit or rebase only on the user approval the brief quotes verbatim. A forwarded approval for worktree-branch commits and for rebasing onto the integration branch covers those two actions only.
    * Use the `tidy` skill only when the ticket or the user explicitly asks for a tidy step. Before deleting a guard or check whose purpose is unclear, use the `why` skill.
 3. **Mechanical Test Discipline**:
    * Use the `tdd` skill for the verification loop, iterating with the ticket's `Fast check` (without one, the affected test file or package); the redlines below always apply.
+   * Run only the focused checks the brief assigns and the re-tests a rebase requires (rule 4). Run the full suite only when the brief assigns it as the final gate.
    * Copy the neighbor test file's harness setup when clean.
-   * **Single-Caller Helper Ban**: Never split an internal step out of an already-testable module into a single-caller helper solely so a test file can import it. Inline it and test through the caller's seam. A **Brownfield Sprout** chosen at the Agency Gate is exempt and is tested directly.
    * **No Call-Only Mocks**: Assert returned values, state transitions, or errors — never mock-call counts (`mock.calledWith`) alone. A request a true external system observes counts when the contract promises it, paired with a positive case.
-   * **Evidence Conservation**: Deliver either a passing behavioral seam test OR captured before/after runtime verification output (`Prove It Works`).
    * **Post-Green Pruning**: Delete redundant same-branch test cases and transitional scaffolding tests before committing.
 4. **Worktree Hygiene (When Running in a Git Worktree)**:
    * Save `git diff` to the assigned backup path outside the worktree before committing.

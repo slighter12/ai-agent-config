@@ -11,6 +11,7 @@ import (
 	"ai-agent-config/hooks/internal/pathidentity"
 	"ai-agent-config/hooks/internal/skillcatalog"
 	"ai-agent-config/hooks/internal/skilltools"
+	"ai-agent-config/hooks/internal/upstreamreport"
 )
 
 func main() {
@@ -57,6 +58,8 @@ func run(config agentconfig.Config, command string, args []string) error {
 		return runValidateSkills(args, config.RepoRoot)
 	case "package-skill":
 		return runPackageSkill(args)
+	case "upstream-report":
+		return runUpstreamReport(args, config.RepoRoot)
 	default:
 		return fmt.Errorf("unknown command %q", command)
 	}
@@ -167,6 +170,37 @@ func runPackageSkill(args []string) error {
 	return err
 }
 
+// runUpstreamReport prints the report, or with --output writes it to a file
+// and prints "pending=<n>", the number of upstreams with unreviewed commits,
+// in the key=value form a GitHub Actions step appends to $GITHUB_OUTPUT.
+func runUpstreamReport(args []string, repoRoot string) error {
+	output := ""
+	switch {
+	case len(args) == 2 && args[0] == "--output":
+		output = args[1]
+	case len(args) != 0:
+		return fmt.Errorf("usage: agent-config upstream-report [--output <file>]")
+	}
+	workDir, err := os.MkdirTemp("", "upstream-report-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(workDir)
+	report, err := upstreamreport.Generate(repoRoot, workDir)
+	if err != nil {
+		return err
+	}
+	if output == "" {
+		fmt.Print(report.Markdown)
+		return nil
+	}
+	if err := os.WriteFile(output, []byte(report.Markdown), 0o644); err != nil {
+		return err
+	}
+	fmt.Printf("pending=%d\n", report.Pending)
+	return nil
+}
+
 func usage() {
 	fmt.Fprintf(flag.CommandLine.Output(), "Usage: agent-config [--repo-root PATH] <command>\n\n")
 	fmt.Fprintf(flag.CommandLine.Output(), "Commands:\n")
@@ -181,6 +215,7 @@ func usage() {
 	fmt.Fprintf(flag.CommandLine.Output(), "  validate-skill <skill-directory>\n")
 	fmt.Fprintf(flag.CommandLine.Output(), "  validate-skills <skills-directory>\n")
 	fmt.Fprintf(flag.CommandLine.Output(), "  package-skill <skill-directory> [output-directory]\n")
+	fmt.Fprintf(flag.CommandLine.Output(), "  upstream-report [--output <file>]\n")
 	fmt.Fprintf(flag.CommandLine.Output(), "\n")
 	flag.PrintDefaults()
 }
