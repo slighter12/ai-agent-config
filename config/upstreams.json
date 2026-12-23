@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "upstreams": [
+    {
+      "name": "mattpocock-skills",
+      "repository": "https://github.com/mattpocock/skills",
+      "branch": "main",
+      "reviewedCommit": "61703f8f71d668e40369940cc95e0d758d02e67b",
+      "watchPaths": ["skills/engineering", "skills/productivity"]
+    },
+    {
+      "name": "pstack",
+      "repository": "https://github.com/cursor/plugins",
+      "branch": "main",
+      "reviewedCommit": "688d288e21005376939854000797bc10a8930d48",
+      "watchPaths": ["pstack/skills", "pstack/agents"],
+      "versionFile": "pstack/plugin.json"
+    },
+    {
+      "name": "oh-my-opencode-slim",
+      "repository": "https://github.com/alvinunreal/oh-my-opencode-slim",
+      "branch": "master",
+      "reviewedCommit": "a598a2621800c75ae444d8bdf9c9ec53aa2779e1",
+      "watchPaths": ["src/skills"]
+    }
+  ]
+}
