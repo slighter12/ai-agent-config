@@ -5,7 +5,7 @@ metadata:
   invocation: model
 ---
 
-Run one research pass. When a provider-native background-agent primitive is available, delegate the complete pass to it by default (a read-only `librarian` for external sources or `explorer` for local ones) and continue other in-scope work while it runs. Perform the complete pass in the current session only when that primitive is unavailable or the launch fails. Either execution path must satisfy every research requirement below.
+Run one research pass. When a provider-native background-agent primitive is available, delegate the complete pass to it by default (a read-only `explorer`, briefed per the Subagents rule in `AGENTS.md` / `CLAUDE.md` with the user's question verbatim) and continue other in-scope work while it runs. Perform the complete pass in the current session only when that primitive is unavailable or the launch fails. Either execution path must satisfy every research requirement below.
 
 Its job:
 

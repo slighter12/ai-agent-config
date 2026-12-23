@@ -23,13 +23,6 @@
         "system-skill-installer"
       ]
     },
-    "librarian": {
-      "disabled_skill_groups": [
-        "mcp-builder-go",
-        "figma-design",
-        "system-skill-installer"
-      ]
-    },
     "oracle": {
       "disabled_skill_groups": [
         "figma-design",

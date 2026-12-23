@@ -12,7 +12,7 @@ import (
 // verbatim; agents/<role>.md stays the single editable source of that text.
 func TestCodexRoleInstructionsMatchAgentDefinitions(t *testing.T) {
 	repoRoot := filepath.Clean(filepath.Join("..", ".."))
-	for _, role := range []string{"builder", "explorer", "librarian", "oracle", "orchestrator", "reviewer", "test-runner"} {
+	for _, role := range []string{"builder", "explorer", "oracle", "orchestrator", "reviewer", "test-runner"} {
 		t.Run(role, func(t *testing.T) {
 			roleFile := readFile(t, filepath.Join(repoRoot, "config", "codex-agents", role+".toml"))
 			for _, key := range []string{`name = "` + role + `"`, "\nmodel = ", "\nmodel_reasoning_effort = "} {
@@ -106,7 +106,7 @@ func TestAgentDefinitionsCallSkillsByName(t *testing.T) {
 	orchestrator := read("orchestrator")
 	mustContain(t, orchestrator, "Use the `code-review` skill")
 	mustNotContain(t, orchestrator, "Run `code-review`")
-	for _, role := range []string{"builder", "explorer", "librarian", "oracle", "orchestrator", "reviewer", "test-runner"} {
+	for _, role := range []string{"builder", "explorer", "oracle", "orchestrator", "reviewer", "test-runner"} {
 		definition := read(role)
 		for _, banned := range []string{"verify-app", "step-back", "../"} {
 			mustNotContain(t, definition, banned)
@@ -116,4 +116,40 @@ func TestAgentDefinitionsCallSkillsByName(t *testing.T) {
 			mustNotContain(t, definition, "`unslop`")
 		}
 	}
+}
+
+// Shared rules have one copy, in the steering file every session loads. A role
+// file that restates one can drift from it, so it keeps only its own method.
+func TestAgentDefinitionsLeaveSharedRulesToSteeringFile(t *testing.T) {
+	repoRoot := filepath.Clean(filepath.Join("..", ".."))
+	steering := readFile(t, filepath.Join(repoRoot, "AGENTS.md"))
+	for _, rule := range []string{"**Precedence**", "**Agency Gate**", "**Single-Caller Helper Ban**", "**Honest verification**", "verbatim in a `<user_request>` block", "verbatim quoted approval"} {
+		mustContain(t, steering, rule)
+	}
+
+	definitions, err := filepath.Glob(filepath.Join(repoRoot, "agents", "*.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(definitions) == 0 {
+		t.Fatal("no agent definitions found")
+	}
+	for _, path := range definitions {
+		t.Run(strings.TrimSuffix(filepath.Base(path), ".md"), func(t *testing.T) {
+			definition := readFile(t, path)
+			for _, restated := range []string{
+				"Local File Gravity",
+				"`docs/adr/`",
+				"Single-Caller Helper Ban",
+				"(a) Local minimal edit",
+				"<user_request>",
+				"unless the ticket or user explicitly approves",
+				"unless the dispatching session states",
+			} {
+				mustNotContain(t, definition, restated)
+			}
+		})
+	}
+	mustContain(t, readFile(t, filepath.Join(repoRoot, "agents", "builder.md")), "Commit or rebase only on the user approval the brief quotes verbatim")
+	mustContain(t, readFile(t, filepath.Join(repoRoot, "agents", "orchestrator.md")), "only through `/implement`")
 }
