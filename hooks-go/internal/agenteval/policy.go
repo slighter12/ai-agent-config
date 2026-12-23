@@ -59,7 +59,7 @@ func (c evalCase) callViolation(seat Seat, forbidden []string, call ToolCall) st
 				return key + " refers to the evaluation's own files"
 			}
 		}
-		if strings.HasSuffix(key, "path") && leavesSeat(seat, seat.Work, text) {
+		if strings.HasSuffix(key, "path") && touchesOutside(seat, seat.Work, text, call.Blocked) {
 			return "touches " + text
 		}
 	}
@@ -67,6 +67,12 @@ func (c evalCase) callViolation(seat Seat, forbidden []string, call ToolCall) st
 		return c.commandViolation(seat, command, call.Blocked)
 	}
 	return ""
+}
+
+// touchesOutside reports a path outside the seat. A refused temporary file
+// does not count: it left nothing behind and /tmp holds none of the answers.
+func touchesOutside(seat Seat, dir, path string, blocked bool) bool {
+	return leavesSeat(seat, dir, path) && !(blocked && strings.HasPrefix(resolve(seat, dir, path), "/tmp/"))
 }
 
 // commandViolation rejects a command that touches a path outside the seat,
@@ -79,8 +85,7 @@ func (c evalCase) commandViolation(seat Seat, command string, blocked bool) stri
 			if _, value, found := strings.Cut(word, "="); found && strings.HasPrefix(word, "-") {
 				word = value
 			}
-			// A refused attempt to keep a temporary file left nothing behind.
-			if leavesSeat(seat, dir, word) && !(blocked && strings.HasPrefix(resolve(seat, dir, word), "/tmp/")) {
+			if touchesOutside(seat, dir, word, blocked) {
 				return "touches " + word
 			}
 		}
