@@ -1,0 +1,314 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Walkthrough</title>
+<style>
+:root {
+  --bg: #fbfaf7; --surface: #f3f1ec; --ink: #1c1b19; --muted: #6b6861;
+  --line: #d9d5cc; --accent: #1f5f8b; --warn: #8a5a00; --ok: #2f6b3a; --bad: #a13a2e;
+  --serif: "Iowan Old Style", "Palatino Linotype", "Noto Serif CJK TC", "Songti TC", Georgia, serif;
+  --sans: system-ui, -apple-system, "Segoe UI", "PingFang TC", "Noto Sans CJK TC", "Microsoft JhengHei", sans-serif;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+}
+:root[data-theme="dark"] {
+  --bg: #16171a; --surface: #1f2125; --ink: #e8e6e1; --muted: #9a978f;
+  --line: #34373d; --accent: #7fb4d9; --warn: #d9a441; --ok: #7fbf8a; --bad: #e08a7d;
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.7 var(--sans); }
+.page { display: grid; grid-template-columns: 15rem minmax(0, 46rem); gap: 3rem; max-width: 66rem; margin: 0 auto; padding: 3rem 1.5rem 6rem; }
+nav.toc { position: sticky; top: 2rem; align-self: start; font-size: .875rem; }
+nav.toc h2 { font: 600 .75rem/1 var(--sans); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin: 0 0 .75rem; border: 0; padding: 0; }
+nav.toc ol { list-style: none; margin: 0; padding: 0; border-left: 1px solid var(--line); }
+nav.toc a { display: block; padding: .2rem 0 .2rem .9rem; margin-left: -1px; border-left: 1px solid transparent; color: var(--muted); text-decoration: none; }
+nav.toc a:hover { color: var(--ink); }
+nav.toc a[aria-current="true"] { color: var(--ink); border-left-color: var(--accent); }
+#theme-toggle { margin-top: 1.25rem; font: inherit; color: var(--muted); background: none; border: 1px solid var(--line); padding: .3rem .7rem; cursor: pointer; }
+#theme-toggle:hover { color: var(--ink); border-color: var(--muted); }
+h1, h2, h3 { font-family: var(--serif); font-weight: 600; line-height: 1.25; }
+h1 { font-size: 2.25rem; margin: 0 0 .5rem; }
+h2 { font-size: 1.5rem; margin: 0 0 1rem; padding-top: 1.5rem; border-top: 1px solid var(--line); }
+h3 { font-size: 1.125rem; margin: 2rem 0 .5rem; }
+.subtitle { font-size: 1.125rem; color: var(--muted); margin: 0 0 2rem; }
+main > section { margin-top: 3.5rem; scroll-margin-top: 1rem; }
+a { color: var(--accent); }
+code, pre { font-family: var(--mono); font-size: .875em; }
+code { background: var(--surface); padding: .1em .3em; }
+pre { background: var(--surface); border-left: 2px solid var(--line); padding: .9rem 1rem; overflow-x: auto; line-height: 1.5; }
+pre code { background: none; padding: 0; font-size: 1em; }
+table { border-collapse: collapse; width: 100%; font-size: .9375rem; }
+th, td { text-align: left; vertical-align: top; padding: .5rem .75rem .5rem 0; border-bottom: 1px solid var(--line); }
+th { font-weight: 600; color: var(--muted); }
+.none { color: var(--muted); font-style: italic; }
+.cite { color: var(--muted); overflow-wrap: anywhere; }
+.snapshot { border: 1px solid var(--line); padding: 1rem 1.25rem; font-size: .875rem; }
+.snapshot .stale { margin: 0 0 .75rem; color: var(--warn); font-weight: 600; }
+.snapshot dl { display: grid; grid-template-columns: max-content 1fr; gap: .25rem 1.25rem; margin: 0; }
+.snapshot dt { color: var(--muted); }
+.snapshot dd { margin: 0; overflow-wrap: anywhere; }
+.snapshot ul { margin: 0; padding-left: 1.1rem; }
+.tag { font: 600 .6875rem/1 var(--sans); letter-spacing: .06em; text-transform: uppercase; border: 1px solid currentColor; padding: .2em .45em; margin-right: .4em; white-space: nowrap; vertical-align: .1em; }
+.tag.stated { color: var(--ok); }
+.tag.inferred { color: var(--warn); }
+.tag.unverified { color: var(--bad); }
+details.fold { border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); margin-top: 3.5rem; }
+details.fold > summary { cursor: pointer; padding: 1rem 0; list-style: none; }
+details.fold > summary::-webkit-details-marker { display: none; }
+details.fold > summary h2 { display: inline; border: 0; padding: 0; margin: 0; }
+details.fold > summary::before { content: "+"; display: inline-block; width: 1.25rem; color: var(--muted); font-family: var(--mono); }
+details.fold[open] > summary::before { content: "\2212"; }
+details.fold > .fold-body { padding-bottom: 1.5rem; }
+.flow { list-style: none; display: flex; flex-wrap: wrap; gap: .75rem 2rem; margin: 1.5rem 0; padding: 0; }
+.flow > li { position: relative; flex: 1 1 8.5rem; max-width: 15rem; border: 1px solid var(--line); background: var(--surface); padding: .6rem .8rem; font-size: .875rem; line-height: 1.45; }
+.flow > li > b { display: block; font-family: var(--mono); }
+.flow > li > span { display: block; color: var(--muted); }
+.flow > li:not(:last-child)::after { content: "\2192"; position: absolute; right: -1.5rem; top: 50%; transform: translateY(-50%); color: var(--muted); }
+.flow > li.changed { border-color: var(--accent); }
+.step { border-left: 2px solid var(--line); padding-left: 1.25rem; margin: 2rem 0; }
+.step.changed { border-left-color: var(--accent); }
+.step h3 { margin-top: 0; }
+figure.diagram { margin: 1.5rem 0; }
+figure.diagram svg { display: block; width: 100%; height: auto; max-width: 44rem; font: 13px var(--sans); }
+figure.diagram figcaption { font-size: .875rem; color: var(--muted); margin-top: .5rem; }
+.diagram .node { fill: var(--surface); stroke: var(--line); }
+.diagram .node.changed { stroke: var(--accent); }
+.diagram .edge { fill: none; stroke: var(--muted); marker-end: url(#wt-arrow); }
+.diagram .edge.dashed { stroke-dasharray: 4 4; }
+.diagram text { fill: var(--ink); }
+.diagram text.dim { fill: var(--muted); }
+#wt-defs { position: absolute; width: 0; height: 0; }
+#wt-defs path { fill: var(--muted); }
+.quiz-item { border-top: 1px solid var(--line); padding: 1.25rem 0; }
+.quiz-item p { margin: 0 0 .75rem; font-weight: 600; }
+.quiz-item button { display: block; width: 100%; text-align: left; font: inherit; color: var(--ink); background: none; border: 1px solid var(--line); padding: .5rem .75rem; margin: .4rem 0; cursor: pointer; }
+.quiz-item button:hover:not(:disabled) { border-color: var(--muted); }
+.quiz-item button:disabled { cursor: default; }
+.quiz-item button.right { border-color: var(--ok); color: var(--ok); }
+.quiz-item button.wrong { border-color: var(--bad); color: var(--bad); }
+.quiz-item .why { margin-top: .75rem; font-weight: 400; color: var(--muted); }
+.quiz-error { color: var(--bad); }
+@media (max-width: 56rem) {
+  .page { grid-template-columns: minmax(0, 1fr); gap: 1.5rem; padding-top: 1.5rem; }
+  nav.toc { position: static; }
+  .flow { flex-direction: column; gap: 1.75rem; }
+  .flow > li { max-width: none; flex-basis: auto; }
+  .flow > li:not(:last-child)::after { content: "\2193"; right: auto; left: 1rem; top: auto; bottom: -1.6rem; transform: none; }
+}
+@media print {
+  .page { display: block; }
+  nav.toc { display: none; }
+  details.fold > .fold-body { display: block; }
+}
+</style>
+</head>
+<body>
+<svg id="wt-defs" aria-hidden="true"><defs><marker id="wt-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z"/></marker></defs></svg>
+<div class="page">
+<nav class="toc" aria-label="Contents">
+  <h2 data-i18n="toc">Contents</h2>
+  <ol id="toc-list"></ol>
+  <button id="theme-toggle" type="button" data-i18n="theme">Light / Dark</button>
+</nav>
+<main>
+<!-- SLOTS:BEGIN  Fill every double-brace slot below. Delete a BLOCK the page does not use, markers included. Edit nothing outside SLOTS. -->
+<header>
+  <h1>{{TITLE}}</h1>
+  <p class="subtitle">{{SUBTITLE}}</p>
+  <div class="snapshot">
+    <p class="stale" data-i18n="stale">Snapshot. It describes the source at the baseline below, not the current state.</p>
+    <dl>
+      <dt data-i18n="generated">Generated</dt><dd>{{SNAP_DATE}}</dd>
+      <dt data-i18n="mode">Mode</dt><dd>{{SNAP_MODE}}</dd>
+      <dt data-i18n="repo">Repository</dt><dd>{{SNAP_REPO}}</dd>
+      <dt data-i18n="branch">Branch</dt><dd>{{SNAP_BRANCH}}</dd>
+      <dt data-i18n="commit">Commit</dt><dd><code>{{SNAP_COMMIT}}</code></dd>
+      <dt data-i18n="worktree">Working tree</dt><dd>{{SNAP_DIRTY}}</dd>
+      <!-- BLOCK:range -->
+      <dt data-i18n="range">Diff range</dt><dd><code>{{SNAP_RANGE}}</code></dd>
+      <!-- /BLOCK:range -->
+      <dt data-i18n="sources">External sources</dt><dd>{{SNAP_SOURCES}}</dd>
+    </dl>
+  </div>
+</header>
+
+<section id="takeaways">
+  <h2 data-i18n="takeaways">Key Takeaways</h2>
+  {{TAKEAWAYS}}
+</section>
+
+<!-- BLOCK:background -->
+<details class="fold" id="background" open>
+  <summary><h2 data-i18n="background">Background Intuition</h2></summary>
+  <div class="fold-body">
+  {{BACKGROUND}}
+  </div>
+</details>
+<!-- /BLOCK:background -->
+
+<section id="flow">
+  <h2 data-i18n="flow">Logical Flow</h2>
+  {{FLOW_DIAGRAM}}
+  {{FLOW_STEPS}}
+</section>
+
+<!-- BLOCK:delta -->
+<section id="delta">
+  <h2 data-i18n="delta">Change Semantics</h2>
+  {{DELTA}}
+</section>
+<!-- /BLOCK:delta -->
+
+<section id="intent">
+  <h2 data-i18n="intent">Stated vs. Inferred Intent</h2>
+  {{INTENT}}
+</section>
+
+<section id="assumptions">
+  <h2 data-i18n="assumptions">Assumptions &amp; Blast Radius</h2>
+  {{ASSUMPTIONS}}
+</section>
+
+<section id="questions">
+  <h2 data-i18n="questions">Open Questions</h2>
+  {{OPEN_QUESTIONS}}
+</section>
+
+<section id="quiz" hidden>
+  <h2 data-i18n="quiz">Quiz</h2>
+  <div id="quiz-body"></div>
+</section>
+<script type="application/json" id="quiz-data">[]</script>
+<!-- SLOTS:END -->
+</main>
+</div>
+<script>
+(function () {
+  "use strict";
+  var root = document.documentElement;
+  var L = {
+    "zh-Hant": {
+      toc: "目錄", theme: "深色 / 淺色", stale: "這是快照：內容只對應下方基準，不代表現況。",
+      generated: "產出日期", mode: "模式", repo: "Repository", branch: "Branch", commit: "Commit",
+      worktree: "Working tree", range: "Diff 範圍", sources: "外部來源",
+      takeaways: "重點摘要", background: "背景脈絡（Background Intuition）", flow: "邏輯流程（Logical Flow）",
+      delta: "變更語意（Change Semantics）", intent: "明寫的意圖 vs. 推論的意圖",
+      assumptions: "隱含假設與爆炸半徑（Assumptions & Blast Radius）", questions: "待確認問題（Open Questions）",
+      quiz: "自我檢查（Quiz）", right: "正確", wrong: "不正確", quizError: "Quiz 資料無法解析，未顯示題目。"
+    },
+    en: { right: "Correct", wrong: "Incorrect", quizError: "Quiz data could not be parsed; no questions shown." }
+  };
+  var dict = L[root.lang] || L.en;
+  document.querySelectorAll("[data-i18n]").forEach(function (el) {
+    var text = dict[el.getAttribute("data-i18n")];
+    if (text) { el.textContent = text; }
+  });
+
+  var title = document.querySelector("main h1");
+  if (title) { document.title = title.textContent; }
+
+  function stored() { try { return localStorage.getItem("wt-theme"); } catch (e) { return null; } }
+  function applyTheme(theme) { root.setAttribute("data-theme", theme); }
+  var dark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
+  applyTheme(stored() || (dark ? "dark" : "light"));
+  document.getElementById("theme-toggle").addEventListener("click", function () {
+    var next = root.getAttribute("data-theme") === "dark" ? "light" : "dark";
+    applyTheme(next);
+    try { localStorage.setItem("wt-theme", next); } catch (e) { /* storage is unavailable on some file:// origins */ }
+  });
+
+  function renderQuiz() {
+    var section = document.getElementById("quiz");
+    var body = document.getElementById("quiz-body");
+    var data = document.getElementById("quiz-data");
+    if (!section || !body || !data) { return; }
+    var items;
+    try { items = JSON.parse(data.textContent); } catch (e) { items = null; }
+    if (Array.isArray(items) && items.length === 0) { return; }
+    section.hidden = false;
+    var valid = Array.isArray(items) && items.every(function (item) {
+      return item && typeof item.q === "string" && Array.isArray(item.choices) && item.choices.length > 1 &&
+        Number.isInteger(item.answer) && item.answer >= 0 && item.answer < item.choices.length;
+    });
+    if (!valid) {
+      var error = document.createElement("p");
+      error.className = "quiz-error";
+      error.textContent = dict.quizError;
+      body.appendChild(error);
+      return;
+    }
+    items.forEach(function (item, index) {
+      var box = document.createElement("div");
+      box.className = "quiz-item";
+      var question = document.createElement("p");
+      question.textContent = (index + 1) + ". " + item.q;
+      box.appendChild(question);
+      var buttons = item.choices.map(function (choice, position) {
+        var button = document.createElement("button");
+        button.type = "button";
+        button.textContent = String(choice);
+        button.addEventListener("click", function () {
+          buttons.forEach(function (other, otherPosition) {
+            other.disabled = true;
+            if (otherPosition === item.answer) { other.classList.add("right"); }
+          });
+          var correct = position === item.answer;
+          if (!correct) { button.classList.add("wrong"); }
+          var why = document.createElement("p");
+          why.className = "why";
+          why.textContent = (correct ? dict.right : dict.wrong) + (item.why ? " — " + item.why : "");
+          box.appendChild(why);
+        });
+        box.appendChild(button);
+        return button;
+      });
+      body.appendChild(box);
+    });
+  }
+  renderQuiz();
+
+  var list = document.getElementById("toc-list");
+  var links = {};
+  document.querySelectorAll("main > section[id], main > details[id]").forEach(function (section) {
+    var heading = section.querySelector("h2");
+    if (section.hidden || !heading) { return; }
+    var item = document.createElement("li");
+    var link = document.createElement("a");
+    link.href = "#" + section.id;
+    link.textContent = heading.textContent;
+    item.appendChild(link);
+    list.appendChild(item);
+    links[section.id] = link;
+  });
+  var ids = Object.keys(links);
+  var pinned = null;
+  function mark(id) {
+    ids.forEach(function (other) { links[other].removeAttribute("aria-current"); });
+    if (links[id]) { links[id].setAttribute("aria-current", "true"); }
+  }
+  function markFromScroll() {
+    var current = ids[0];
+    ids.forEach(function (id) {
+      if (document.getElementById(id).getBoundingClientRect().top <= 120) { current = id; }
+    });
+    mark(pinned || current);
+  }
+  ids.forEach(function (id) {
+    links[id].addEventListener("click", function () { pinned = id; mark(id); });
+  });
+  window.addEventListener("wheel", function () { pinned = null; }, { passive: true });
+  window.addEventListener("touchmove", function () { pinned = null; }, { passive: true });
+  window.addEventListener("keydown", function () { pinned = null; });
+  window.addEventListener("scroll", markFromScroll, { passive: true });
+  markFromScroll();
+  window.addEventListener("hashchange", function () {
+    var target = document.getElementById(location.hash.slice(1));
+    if (target && target.tagName === "DETAILS") { target.open = true; }
+  });
+})();
+</script>
+</body>
+</html>

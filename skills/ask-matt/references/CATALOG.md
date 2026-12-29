@@ -25,6 +25,7 @@ User-invoked skills load only after explicit invocation. Model-invoked skills ma
 | `interleaving-audit` | Read one risky flow for defects that appear only when steps run in a bad order. | local extension |
 | `reframe` | Learn the expert words for what you are building and get your description rewritten with them. | local extension |
 | `ketchup` | Catch up on what changed in this chat and what is waiting on you. | local extension |
+| `walkthrough` | Read a codebase area, document, or diff as one offline HTML guide. | local extension |
 
 ## Model-invoked
 

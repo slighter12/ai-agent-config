@@ -1,0 +1,5 @@
+interface:
+  display_name: "Walkthrough"
+  short_description: "Read a codebase area, document, or diff as an offline HTML guide"
+policy:
+  allow_implicit_invocation: false

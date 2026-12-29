@@ -87,6 +87,15 @@ The local catalog vendors the promoted runtime artifacts under upstream `skills/
 - Not adopted: models, model checkers and provers, the able-to-fail and rerun requirements, sync commits and coverage records, generated project-local verify skills, and the maintenance loop. The audit is one-off and leaves only a report.
 - Local additions: the six-part reading method (actors, shared state, steps with `SKILL.md`'s step 3 checks, promises, interleavings, promises that hold), the Boundaries section, the user-only deployment questions, the When not to use pointer to `code-review`, and the report wording: no status word or verdict on a finding, a `Needs` line naming the concrete events it takes, one sentence opening Findings and Holds that says they were read from code and nothing was run, findings ordered by how little they need, how far the reading reached for each promise that held, and a Worth a test list handed to `tdd` or `diagnosing-bugs`.
 
+`skills/walkthrough/` is a local extension written on 2026-12-29. It is new prose and a new template, not a port, so Block-Level Verbatim Stitching does not apply and it is not listed under "Files adapted from these sources":
+
+- What it is: one user-invoked entry that writes a single offline HTML guide to a codebase area, a document or plan, or a diff, in a cache directory outside the repository, by copying `html-template.html` and filling its slots.
+- Why user-invoked: `how` already answers "how does X work" in the chat on its own; a second model-invoked explainer would compete with it and could produce a full HTML file for an ordinary question.
+- Why it is not a mode of `teach`: `teach` treats the current directory as a multi-session workspace (`MISSION.md`, lessons, learning records, per-workspace assets) and has no shared template, git reading, or snapshot header. A one-off mode would bypass all of that, write into the repository unless redirected, and widen the divergence from upstream.
+- Read on 2026-12-29 as references, none of them ported: [`nicobailon/visual-explainer`](https://github.com/nicobailon/visual-explainer) v0.16.0 (hand-drawn inline SVG by default, Mermaid only on request, a short page source over a shared kit that is never retyped) and [`NeoHsu/agent-ui-render`](https://github.com/NeoHsu/agent-ui-render) (the model writes compact data and a renderer writes the markup). The copy-then-fill rule and the quiz as a JSON block follow that split without a renderer CLI. `agent-ui-render` reports its own measurement on data reports at an older commit; nothing was measured for this skill.
+- Not adopted: a render CLI or Node step, a browser check of the page, Mermaid (the `mermaid` and `beautiful-mermaid` packages unpack to about 16.7 MB and 2.1 MB, too large to inline per file), slides, video, and model invocation.
+- pstack `visualize` could not be read from the session that wrote this skill and was not compared.
+
 `skills/how/` divergences from pstack `how` at `bf0c7cd`, which made the skill one file and deleted `how/references/`:
 
 - Single-Window dispatch: "Spawn one Task subagent with `subagent_type: generalPurpose` and `readonly: true` that explores and explains in one pass. Give it the user's question and this brief" becomes a pass in this session that follows the same brief, with one read-only `explorer` subagent only when raw search output would bloat the window. "Present the subagent's output" gains "When a subagent wrote the explanation".
@@ -230,7 +239,7 @@ Same job as a skill already here:
 | pstack skill | Local skill | Difference |
 | --- | --- | --- |
 | `tdd` | `tdd` | The local one comes from `mattpocock/skills`; two skills cannot share a name. |
-| `teach` | `teach`, `how`, `why` | Upstream blends `how` and `why` into one explanation; local `teach` is a multi-session course under the same name. |
+| `teach` | `teach`, `how`, `why` | Upstream blends `how` and `why` into one explanation; local `teach` is a multi-session course under the same name. The local `walkthrough` writes a one-off HTML guide and was written without reading this upstream skill. |
 | `bro` | `wait-what` | Both re-pitch the last message in plain words. |
 | `in-your-own-words` | `grilling`, `step-back` | `grilling` records the goals and `step-back` restates them as part of their own steps. |
 
@@ -388,8 +397,9 @@ The role files in `agents/` first appeared in `52a5842` (2026-08-12), when upstr
 - `interleaving-audit`
 - `reframe`
 - `ketchup`
+- `walkthrough`
 
-These remain outside the upstream set and are marked `local extension` in the canonical catalog. `mcp-builder-go`, `step-back`, `interleaving-audit`, `reframe`, and `ketchup` are user-invoked (`step-back` is the user's explicit brake on a drifting task, `interleaving-audit` is a one-off audit the user starts, `reframe` is a one-off vocabulary pass the user starts, and `ketchup` runs when the user comes back to a chat); the others are model-invoked so other skills can call them by name.
+These remain outside the upstream set and are marked `local extension` in the canonical catalog. `mcp-builder-go`, `step-back`, `interleaving-audit`, `reframe`, `ketchup`, and `walkthrough` are user-invoked (`step-back` is the user's explicit brake on a drifting task, `interleaving-audit` is a one-off audit the user starts, `reframe` is a one-off vocabulary pass the user starts, `ketchup` runs when the user comes back to a chat, and `walkthrough` writes a whole HTML file, which the user asks for by name); the others are model-invoked so other skills can call them by name.
 Each carries local `agents/openai.yaml` interface metadata so Codex presents a human-readable name and description.
 
 ## Required overlays
