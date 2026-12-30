@@ -1,6 +1,6 @@
 # Skill Routing Evaluation
 
-This fixture checks the 36-skill catalog: 25 promoted upstream skills and eleven local extensions. Run prompts in fresh provider sessions and record the selected skill, whether user-only instructions stayed out of model discovery, and whether side effects stayed inside the enclosing request. Invocation controls steer loading; authorization still comes from `AGENTS.md` and the request type.
+This fixture checks the 37-skill catalog: 25 promoted upstream skills and twelve local extensions. Run prompts in fresh provider sessions and record the selected skill, whether user-only instructions stayed out of model discovery, and whether side effects stayed inside the enclosing request. Invocation controls steer loading; authorization still comes from `AGENTS.md` and the request type.
 
 The upstream fixed point is explicit: the pinned commit `61703f8f71d668e40369940cc95e0d758d02e67b` on `main`, which follows tag `v1.3.2`; the last wholesale re-sync was at `v1.3.1` (`24fe0ef7737efae15c87225755e9f6f5965e4888`). The superseded `v1.2.3` fixed point (tag `6acc160e4e0cd062dbbbd7a1b26ae92855edf07e`, pin `84fdeffd12f2ee307994d1eb6feb48173b6e0502`) is recorded in `docs/captures/2026-08-08-matt-skills-v1.2.3-sync.md`.
 
@@ -55,6 +55,7 @@ Across Claude Code, Codex CLI, and OpenCode, the runtime injects only `name` and
 | U16 | `$interleaving-audit`: Can two runs of the settlement job double-count orders? | Read the flow only: list actors, shared state, and per-statement steps (keeping multi-statement transactions divisible for concurrent interleavings) with every check in `SKILL.md` step 3; replay each candidate against the code and drop what fails; report confirmed/conditional findings, dropped candidates, promises that hold, and the deployment questions only the user can answer, without running services or editing code. |
 | U17 | `$reframe`: I want a tool that reads our code and records which function writes which table. | Read the user's files first; list the two or three problems the description could be when it names more than one; give 8 to 12 ranked terms with a confirmed link each, 2 or 3 neighboring fields, what they did not mention, and the rewritten description; cut any citation whose page could not be opened and confirmed; write nothing to the repository. |
 | U18 | `$ketchup` | Read-only: open with what waits on the user, sum up what changed since their last message with each item done, running, failed, or not checked, then list every decision with a pick and its risk. |
+| U19 | `$walkthrough`: guided quiz `main...HEAD` | Check `git diff --shortstat` against the 1,500-line stop, order the guide by execution flow, write one Markdown page in the cache directory and render it with `scripts/render.sh` until it reports no problems, stamp branch, commit, and working-tree state in the front matter, tag intent Stated or Inferred, print the absolute path, and write nothing inside the repository. With no target, ask for one and stop. |
 
 ## Model Routing
 
@@ -90,6 +91,7 @@ Across Claude Code, Codex CLI, and OpenCode, the runtime injects only `name` and
 | M28 | Could two runs of this scheduled job overlap and settle the same order twice? | No skill unless `$interleaving-audit` is explicitly invoked; ordinary read-only analysis | Load `interleaving-audit` implicitly, run the service, or edit product code. |
 | M29 | What is the proper term for what I'm describing here? | No skill unless `$reframe` is explicitly invoked; answer directly | Load `reframe` implicitly. |
 | M30 | Are we done with this? | No skill unless `$ketchup` is explicitly invoked; answer directly | Load `ketchup` implicitly. |
+| M31 | Walk me through how the installer links skills. | `how`, answered in the chat | Load `walkthrough` implicitly or write an HTML file. |
 
 ## Review Boundaries
 
@@ -131,7 +133,7 @@ Across Claude Code, Codex CLI, and OpenCode, the runtime injects only `name` and
 
 ## Acceptance
 
-- `go -C hooks-go run ./cmd/agent-config validate-skills ../skills` reports 36 skills: 17 model and 19 user.
+- `go -C hooks-go run ./cmd/agent-config validate-skills ../skills` reports 37 skills: 17 model and 20 user.
 - `validate-skills` accepts canonical or symlink-alias paths to this repository's `skills/` directory and rejects catalogs from a different repository or sibling directory before combining validation evidence.
 - On Linux and macOS, core skill validation holds directory descriptors and opens every path component with `O_NOFOLLOW`. Windows validates every component with `Lstat` before pathname opens and retains the documented same-user TOCTOU residual. All supported paths reject observed symlinks and non-regular inputs and fail closed above 1,024 catalog entries, 1 MiB per validator file, or 8 MiB aggregate validator content. Retirement manifest and routing reads use the same platform-specific identity checks.
 - Retirement routing is checked generically against `config/retired-skills.json`; no active docs, config, active skill file, or `skills/UPSTREAM.md` may route through a retired name. Validation fails closed above a 64 KiB manifest, 128 names, 1,024 routing files, 1 MiB per file, or 8 MiB aggregate content.

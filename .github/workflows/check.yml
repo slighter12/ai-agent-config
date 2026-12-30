@@ -16,6 +16,6 @@ jobs:
       - uses: actions/setup-go@v7.1.0
         with:
           go-version-file: hooks-go/go.mod
-          # hooks-go has no module dependencies, so there is nothing to cache.
+          # hooks-go has one small module dependency; a cache would save nothing worth its step.
           cache: false
       - run: bash scripts/check.sh
