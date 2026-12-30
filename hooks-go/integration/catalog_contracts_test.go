@@ -222,6 +222,13 @@ func TestDelegatingSkillsRetainProviderFallback(t *testing.T) {
 		mustContain(t, skill, "delegate the complete pass to it by default")
 		mustContain(t, skill, "primitive is unavailable or the launch fails")
 		mustContain(t, skill, "Either execution path must satisfy every research requirement")
+		mustContain(t, skill, "references/PARALLEL-LINES.md")
+		lines := readFile(t, filepath.Join(repoRoot, "skills", "research", "references", "PARALLEL-LINES.md"))
+		mustContain(t, lines, "at most 8")
+		mustContain(t, lines, "Dispatch without asking the user first")
+		mustContain(t, lines, "assigns no confidence tier")
+		mustContain(t, lines, "Count one source once.")
+		mustContain(t, lines, "There is no third round.")
 	})
 
 	t.Run("code-review keeps independent mode-neutral passes", func(t *testing.T) {

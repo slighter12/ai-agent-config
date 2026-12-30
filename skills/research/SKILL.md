@@ -7,6 +7,8 @@ metadata:
 
 Run one research pass. When a provider-native background-agent primitive is available, delegate the complete pass to it by default (a read-only `explorer`, briefed per the Subagents rule in `AGENTS.md` / `CLAUDE.md` with the user's question verbatim) and continue other in-scope work while it runs. Perform the complete pass in the current session only when that primitive is unavailable or the launch fails. Either execution path must satisfy every research requirement below.
 
+Before delegating, list the sub-questions the request contains. When three or more of them are answered by different primary sources and the provider can dispatch sub-agents, read [references/PARALLEL-LINES.md](references/PARALLEL-LINES.md) and coordinate the pass from this session as parallel lines instead of delegating it whole.
+
 Its job:
 
 1. Investigate the question against **primary sources** — official docs, source code, specs, SDK type definitions, first-party APIs — not a secondary write-up of them. Follow every claim back to the source that owns it.
