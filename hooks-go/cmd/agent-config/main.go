@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"ai-agent-config/hooks/internal/skillcatalog"
 	"ai-agent-config/hooks/internal/skilltools"
 	"ai-agent-config/hooks/internal/upstreamreport"
+	"ai-agent-config/hooks/internal/walkthrough"
 )
 
 func main() {
@@ -60,6 +62,8 @@ func run(config agentconfig.Config, command string, args []string) error {
 		return runPackageSkill(args)
 	case "upstream-report":
 		return runUpstreamReport(args, config.RepoRoot)
+	case "render-walkthrough":
+		return runRenderWalkthrough(args)
 	default:
 		return fmt.Errorf("unknown command %q", command)
 	}
@@ -201,6 +205,35 @@ func runUpstreamReport(args []string, repoRoot string) error {
 	return nil
 }
 
+func runRenderWalkthrough(args []string) error {
+	flags := flag.NewFlagSet("render-walkthrough", flag.ContinueOnError)
+	citeRoot := flags.String("cite-root", "", "directory that path:line citations are checked against; empty skips the check")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	if flags.NArg() != 1 {
+		return fmt.Errorf("usage: agent-config render-walkthrough [--cite-root <directory>] <page.md>")
+	}
+	page, err := filepath.Abs(flags.Arg(0))
+	if err != nil {
+		return err
+	}
+	target, result, err := walkthrough.RenderFile(page, walkthrough.Options{CiteRoot: *citeRoot})
+	if err != nil {
+		var problems *walkthrough.ProblemsError
+		if errors.As(err, &problems) {
+			for _, problem := range problems.Problems {
+				fmt.Fprintln(os.Stderr, problem)
+			}
+			return fmt.Errorf("%d problems in %s; nothing was written", len(problems.Problems), page)
+		}
+		return err
+	}
+	fmt.Print(result.Digest)
+	fmt.Printf("output: %s\n", target)
+	return nil
+}
+
 func usage() {
 	fmt.Fprintf(flag.CommandLine.Output(), "Usage: agent-config [--repo-root PATH] <command>\n\n")
 	fmt.Fprintf(flag.CommandLine.Output(), "Commands:\n")
@@ -216,6 +249,7 @@ func usage() {
 	fmt.Fprintf(flag.CommandLine.Output(), "  validate-skills <skills-directory>\n")
 	fmt.Fprintf(flag.CommandLine.Output(), "  package-skill <skill-directory> [output-directory]\n")
 	fmt.Fprintf(flag.CommandLine.Output(), "  upstream-report [--output <file>]\n")
+	fmt.Fprintf(flag.CommandLine.Output(), "  render-walkthrough [--cite-root <directory>] <page.md>\n")
 	fmt.Fprintf(flag.CommandLine.Output(), "\n")
 	flag.PrintDefaults()
 }

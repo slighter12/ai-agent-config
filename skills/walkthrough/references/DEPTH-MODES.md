@@ -1,20 +1,20 @@
 # Depth modes
 
-The depth decides which sections the guide keeps and how much each one carries. Section names are the slot names in `html-template.html`.
+The depth decides which sections the guide keeps and how much each one carries. The names below are the conventional sections of a code or diff guide: write each as a `## ` heading in the guide's language, in this order. For a document target, [ANALYSIS-LENSES.md](ANALYSIS-LENSES.md) says which of them apply.
 
 | Section | `summary` | `guided` (default) | `expert` |
 | --- | --- | --- | --- |
-| Snapshot header | keep | keep | keep |
+| Front matter | keep | keep | keep |
 | Key Takeaways | 3 to 5 bullets | 3 to 5 bullets | 3 to 5 bullets, deltas and risks first |
-| Background Intuition (`BLOCK:background`) | delete | keep, open | delete |
-| Logical Flow | diagram plus one line per step | diagram plus a full step each | diagram plus a full step each |
-| Change Semantics (`BLOCK:delta`) | Diff mode only, one row per changed step | Diff mode only | Diff mode only, with cross-file impact and failure scenarios |
+| Background Intuition (`{.fold}`) | leave out | keep | leave out |
+| Logical Flow | figure plus one list of one-line steps | figure plus a full `{.step}` each | figure plus a full `{.step}` each |
+| Change Semantics | Diff mode only, one row per changed step | Diff mode only | Diff mode only, with cross-file impact and failure scenarios |
 | Stated vs. Inferred Intent | keep | keep | keep |
 | Assumptions & Blast Radius | top 3 | keep | keep, every item with its failing condition |
 | Open Questions | keep | keep | keep |
 | Quiz | only with `quiz` | only with `quiz` | only with `quiz` |
 
-Delete `BLOCK:delta` in Onboarding mode and `BLOCK:range` when no diff range applies.
+Leave Change Semantics and `range` out in Onboarding mode. What each section holds is under "Section contents" below.
 
 ## `summary`
 
@@ -38,3 +38,13 @@ Write a quiz only when the user passed `quiz`. Three to five questions, each abo
 - Keep the choices the same length within a few characters, and vary the position of the correct one across questions.
 - `why` gives the reason in one sentence and names the `path:line` that shows it.
 - A question whose answer you tagged Inferred or Unverified is not asked.
+
+## Section contents
+
+- **Key Takeaways**: a list of 3 to 5 items, each one sentence a reader could repeat, each with a citation.
+- **Background Intuition**: two to five short paragraphs or a short list: purpose, core principles, trade-offs. Tag each trade-off Stated or Inferred.
+- **Logical Flow**: one `flow` or `diagram`, then the steps in the figure's order. A full step says what it does and what it hands to the next one, cites its `path:line`, and shows the toy payload at that step in a code block: its input and its output. Reuse the same payload through every step.
+- **Change Semantics**: a table with the columns Step, Before, After, Reaches, one row per changed step in flow order. `Reaches` names code outside the diff that the change affects, or `None`. In `expert` depth, follow the table with the failure scenarios as a list.
+- **Stated vs. Inferred Intent**: a list, every item starting with a Stated or Inferred tag. A Stated item quotes its source and cites it. An Inferred item says what the inference rests on.
+- **Assumptions & Blast Radius**: a table with the columns Assumption or suspicion, Breaks when, Blast radius, Level, Check that would settle it. `Level` is `pointed` when a `path:line` shows the assumption and `stated` when no line does; this guide never claims more than `pointed`.
+- **Open Questions**: a list: each item is one question, what was searched, and who or what could answer it.

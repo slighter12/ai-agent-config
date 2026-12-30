@@ -12,7 +12,7 @@ metadata:
 
 Produce one offline HTML guide to a target the user names: a subsystem or path, a document or plan, or a diff. The guide is a snapshot for a reader, not a review: it explains, cites, and separates what the source states from what you infer.
 
-This skill is read-only toward the repository: it never edits tracked files, the index, history, or external systems. Its only write is the guide file in the output directory below.
+This skill is read-only toward the repository: it never edits tracked files, the index, history, or external systems. It writes the guide's Markdown page and its HTML in the output directory below, and running the renderer fills Go's build cache.
 
 ## 1. Read the arguments
 
@@ -43,21 +43,23 @@ Follow the Honesty and Freshness rules in [references/ANALYSIS-LENSES.md](refere
 - A **core premise** is one whose answer would change the flow or a key takeaway. When one stays unconfirmed after reading the code, the project documents, and the official source, ask the user and stop until they answer.
 - Every other doubt goes into the guide's Open Questions section.
 
-## 4. Write the guide
+## 4. Write the page
 
-Read [references/DEPTH-MODES.md](references/DEPTH-MODES.md) for which sections the chosen depth keeps, and [references/HTML-SECTIONS.md](references/HTML-SECTIONS.md) for each slot's markup and the snapshot header.
+Read [references/DEPTH-MODES.md](references/DEPTH-MODES.md) for which sections the chosen depth keeps, and [references/PAGE-FORMAT.md](references/PAGE-FORMAT.md) for the front matter, the claim tags, and each figure block.
 
 Write the guide's prose in Traditional Chinese (繁體中文) unless the user names another language. Keep technical terms, product names, and every code identifier, path, and command in English, exactly as the source spells them.
 
-Build the file by copying, never by retyping:
+The guide is one Markdown page. A renderer turns it into the HTML and owns every style, script, and coordinate, so write Markdown only.
 
 1. Resolve the output directory: `${WALKTHROUGH_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/walkthrough}/<repo-name>/`, where `<repo-name>` is the base name of `git rev-parse --show-toplevel`, or `_misc` outside a git repository. Create it with `mkdir -p`.
-2. Copy `html-template.html` from this skill's folder to `<output-dir>/YYYY-MM-DD-explanation-<slug>.html`. When that name exists, append `-2`, `-3`, and so on.
-3. Find the lines between `SLOTS:BEGIN` and `SLOTS:END` in the copy and read only that range. The `<style>` and `<script>` blocks are fixed: do not read them into context, restate them, or edit them.
-4. Delete each `BLOCK` the depth or mode drops, then replace every `{{SLOT}}` in place. A section with nothing to report gets `<p class="none">None</p>`.
-5. With quiz on, replace the `[]` in `quiz-data` with the questions. With quiz off, leave it as `[]`: the template then hides the section.
+2. Write the page to `<output-dir>/YYYY-MM-DD-explanation-<slug>.md`. When that name exists, append `-2`, `-3`, and so on. When the target is itself a Markdown document, copy its text into the page and add the front matter and figure blocks around it: keep its sentences, numbers, and confidence tags as written.
+3. Render it: `sh <this skill's folder>/scripts/render.sh --cite-root "$(git rev-parse --show-toplevel)" <page.md>`. Leave `--cite-root` out when you are outside a git repository or the page cites another project's files.
+4. The renderer lists every problem with its line and writes nothing until the page is clean. Fix the page and rerun until it prints `output:` with the HTML path.
+5. Read the digest it prints: every figure's labels, numbers, and edge directions, and the claim-tag and citation counts. Compare each line against your notes, then fix the page and rerun on any mismatch. The digest shows what the page says, not whether it is true.
 
-The file is complete when a search of it for `{{` finds nothing.
+When `render.sh` cannot run (Go is missing, or a sandbox blocks the build cache), stop and report its exact error with the page's path. The Markdown page stays readable as it is; never hand-write the HTML.
+
+This step is complete when the last run printed `output:` and the digest matches your notes.
 
 ## 5. Hand over
 

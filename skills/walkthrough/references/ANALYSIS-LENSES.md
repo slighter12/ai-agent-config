@@ -12,7 +12,15 @@ Collect, in this order:
 4. **Boundaries**: the interfaces other code depends on, and the configuration or flags that change the flow.
 5. **A toy payload**: one small, concrete input, and its shape at each step of the flow. Build it from the types, fixtures, or tests in the repository; label it as an illustration.
 
-For a document or plan, the entry point is the problem it states, the main flow is the sequence of decisions or stages it proposes, and state and effects are what it changes in the system.
+For a plan or design document, the entry point is the problem it states, the main flow is the sequence of decisions or stages it proposes, and state and effects are what it changes in the system.
+
+### A report or other finished Markdown document
+
+The document is the content; the guide is its page. Collect nothing new unless the user asks:
+
+1. Keep the document's own sections, order, sentences, numbers, and confidence tags. Its sections replace the conventional ones in [DEPTH-MODES.md](DEPTH-MODES.md); keep Key Takeaways first, and Open Questions last when the document names gaps.
+2. Mark each place a figure would carry the point better than its paragraph or table: steps in order, a branching structure, a few numbers on one scale. Take every label and number from the document's text.
+3. Carry its cited URLs into the front matter `source` lines with the access dates it gives. A URL the document cites and you did not open keeps the document's date and is not re-verified by the guide; say so in Open Questions.
 
 ## Diff mode
 

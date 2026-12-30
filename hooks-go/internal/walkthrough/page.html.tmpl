@@ -1,10 +1,10 @@
 <!doctype html>
-<html lang="zh-Hant">
+<html lang="{{.Meta.Lang}}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
-<title>Walkthrough</title>
+<title>{{.Meta.Title}}</title>
 <style>
 :root {
   --bg: #fbfaf7; --surface: #f3f1ec; --ink: #1c1b19; --muted: #6b6861;
@@ -34,6 +34,7 @@ h1 { font-size: 2.25rem; margin: 0 0 .5rem; }
 h2 { font-size: 1.5rem; margin: 0 0 1rem; padding-top: 1.5rem; border-top: 1px solid var(--line); }
 h3 { font-size: 1.125rem; margin: 2rem 0 .5rem; }
 .subtitle { font-size: 1.125rem; color: var(--muted); margin: 0 0 2rem; }
+main { min-width: 0; overflow-wrap: break-word; }
 main > section { margin-top: 3.5rem; scroll-margin-top: 1rem; }
 a { color: var(--accent); }
 code, pre { font-family: var(--mono); font-size: .875em; }
@@ -43,6 +44,10 @@ pre code { background: none; padding: 0; font-size: 1em; }
 table { border-collapse: collapse; width: 100%; font-size: .9375rem; }
 th, td { text-align: left; vertical-align: top; padding: .5rem .75rem .5rem 0; border-bottom: 1px solid var(--line); }
 th { font-weight: 600; color: var(--muted); }
+td { font-variant-numeric: tabular-nums; }
+.table-wrap { overflow-x: auto; }
+blockquote { margin: 1rem 0; padding: 0 0 0 1rem; border-left: 2px solid var(--line); color: var(--muted); }
+.lead { margin-top: 2rem; }
 .none { color: var(--muted); font-style: italic; }
 .cite { color: var(--muted); overflow-wrap: anywhere; }
 .snapshot { border: 1px solid var(--line); padding: 1rem 1.25rem; font-size: .875rem; }
@@ -54,7 +59,9 @@ th { font-weight: 600; color: var(--muted); }
 .tag { font: 600 .6875rem/1 var(--sans); letter-spacing: .06em; text-transform: uppercase; border: 1px solid currentColor; padding: .2em .45em; margin-right: .4em; white-space: nowrap; vertical-align: .1em; }
 .tag.stated { color: var(--ok); }
 .tag.inferred { color: var(--warn); }
-.tag.unverified { color: var(--bad); }
+.tag.unverified, .tag.unknown { color: var(--bad); }
+.tag.direct, .tag.supported { color: var(--ok); }
+.tag.speculative { color: var(--warn); }
 details.fold { border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); margin-top: 3.5rem; }
 details.fold > summary { cursor: pointer; padding: 1rem 0; list-style: none; }
 details.fold > summary::-webkit-details-marker { display: none; }
@@ -71,15 +78,25 @@ details.fold > .fold-body { padding-bottom: 1.5rem; }
 .step { border-left: 2px solid var(--line); padding-left: 1.25rem; margin: 2rem 0; }
 .step.changed { border-left-color: var(--accent); }
 .step h3 { margin-top: 0; }
-figure.diagram { margin: 1.5rem 0; }
+figure { margin: 1.5rem 0; }
+figure.diagram { overflow-x: auto; }
 figure.diagram svg { display: block; width: 100%; height: auto; max-width: 44rem; font: 13px var(--sans); }
-figure.diagram figcaption { font-size: .875rem; color: var(--muted); margin-top: .5rem; }
+figcaption { font-size: .875rem; color: var(--muted); margin-top: .5rem; }
 .diagram .node { fill: var(--surface); stroke: var(--line); }
 .diagram .node.changed { stroke: var(--accent); }
 .diagram .edge { fill: none; stroke: var(--muted); marker-end: url(#wt-arrow); }
 .diagram .edge.dashed { stroke-dasharray: 4 4; }
 .diagram text { fill: var(--ink); }
-.diagram text.dim { fill: var(--muted); }
+.diagram text.dim { fill: var(--muted); paint-order: stroke; stroke: var(--bg); stroke-width: 5px; stroke-linejoin: round; }
+.flowfig .flow { margin-bottom: 0; }
+.bar-row { display: grid; grid-template-columns: minmax(5rem, 12rem) 1fr max-content; gap: .75rem; align-items: center; padding: .3rem 0; font-size: .9375rem; }
+.bar-label { overflow-wrap: anywhere; }
+.bar-track { display: block; height: .7rem; }
+.bar { display: block; height: 100%; min-width: 1px; background: var(--muted); }
+.bar-row.hl .bar { background: var(--accent); }
+.bar-row.hl .bar-label, .bar-row.hl .bar-value { font-weight: 600; }
+.bar-value { font-variant-numeric: tabular-nums; white-space: nowrap; }
+figcaption .src { display: block; }
 #wt-defs { position: absolute; width: 0; height: 0; }
 #wt-defs path { fill: var(--muted); }
 .quiz-item { border-top: 1px solid var(--line); padding: 1.25rem 0; }
@@ -108,107 +125,47 @@ figure.diagram figcaption { font-size: .875rem; color: var(--muted); margin-top:
 <body>
 <svg id="wt-defs" aria-hidden="true"><defs><marker id="wt-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z"/></marker></defs></svg>
 <div class="page">
-<nav class="toc" aria-label="Contents">
-  <h2 data-i18n="toc">Contents</h2>
-  <ol id="toc-list"></ol>
-  <button id="theme-toggle" type="button" data-i18n="theme">Light / Dark</button>
+<nav class="toc" aria-label="{{.L.TOC}}">
+  <h2>{{.L.TOC}}</h2>
+  <ol id="toc-list">
+{{- range .TOC}}
+    <li><a href="#{{.ID}}">{{.Title}}</a></li>
+{{- end}}
+  </ol>
+  <button id="theme-toggle" type="button">{{.L.Theme}}</button>
 </nav>
 <main>
-<!-- SLOTS:BEGIN  Fill every double-brace slot below. Delete a BLOCK the page does not use, markers included. Edit nothing outside SLOTS. -->
 <header>
-  <h1>{{TITLE}}</h1>
-  <p class="subtitle">{{SUBTITLE}}</p>
+  <h1>{{.Meta.Title}}</h1>
+  {{- if .Meta.Subtitle}}
+  <p class="subtitle">{{.Meta.Subtitle}}</p>
+  {{- end}}
   <div class="snapshot">
-    <p class="stale" data-i18n="stale">Snapshot. It describes the source at the baseline below, not the current state.</p>
+    <p class="stale">{{.L.Stale}}</p>
     <dl>
-      <dt data-i18n="generated">Generated</dt><dd>{{SNAP_DATE}}</dd>
-      <dt data-i18n="mode">Mode</dt><dd>{{SNAP_MODE}}</dd>
-      <dt data-i18n="repo">Repository</dt><dd>{{SNAP_REPO}}</dd>
-      <dt data-i18n="branch">Branch</dt><dd>{{SNAP_BRANCH}}</dd>
-      <dt data-i18n="commit">Commit</dt><dd><code>{{SNAP_COMMIT}}</code></dd>
-      <dt data-i18n="worktree">Working tree</dt><dd>{{SNAP_DIRTY}}</dd>
-      <!-- BLOCK:range -->
-      <dt data-i18n="range">Diff range</dt><dd><code>{{SNAP_RANGE}}</code></dd>
-      <!-- /BLOCK:range -->
-      <dt data-i18n="sources">External sources</dt><dd>{{SNAP_SOURCES}}</dd>
+      <dt>{{.L.Generated}}</dt><dd>{{.Meta.Date}}</dd>
+      <dt>{{.L.Mode}}</dt><dd>{{.Meta.Mode}} · {{.Meta.Depth}}</dd>
+      <dt>{{.L.Repo}}</dt><dd>{{.Meta.Repo}}</dd>
+      <dt>{{.L.Branch}}</dt><dd>{{.Meta.Branch}}</dd>
+      <dt>{{.L.Commit}}</dt><dd><code>{{.Meta.Commit}}</code></dd>
+      <dt>{{.L.Worktree}}</dt><dd>{{.Meta.Worktree}}</dd>
+      {{- if .Meta.Range}}
+      <dt>{{.L.Range}}</dt><dd><code>{{.Meta.Range}}</code></dd>
+      {{- end}}
+      <dt>{{.L.Sources}}</dt><dd>{{if .Meta.Sources}}<ul>{{range .Meta.Sources}}<li><a href="{{.URL}}">{{.Title}}</a>, {{.Accessed}}</li>{{end}}</ul>{{else}}{{.L.None}}{{end}}</dd>
     </dl>
   </div>
 </header>
-
-<section id="takeaways">
-  <h2 data-i18n="takeaways">Key Takeaways</h2>
-  {{TAKEAWAYS}}
-</section>
-
-<!-- BLOCK:background -->
-<details class="fold" id="background" open>
-  <summary><h2 data-i18n="background">Background Intuition</h2></summary>
-  <div class="fold-body">
-  {{BACKGROUND}}
-  </div>
-</details>
-<!-- /BLOCK:background -->
-
-<section id="flow">
-  <h2 data-i18n="flow">Logical Flow</h2>
-  {{FLOW_DIAGRAM}}
-  {{FLOW_STEPS}}
-</section>
-
-<!-- BLOCK:delta -->
-<section id="delta">
-  <h2 data-i18n="delta">Change Semantics</h2>
-  {{DELTA}}
-</section>
-<!-- /BLOCK:delta -->
-
-<section id="intent">
-  <h2 data-i18n="intent">Stated vs. Inferred Intent</h2>
-  {{INTENT}}
-</section>
-
-<section id="assumptions">
-  <h2 data-i18n="assumptions">Assumptions &amp; Blast Radius</h2>
-  {{ASSUMPTIONS}}
-</section>
-
-<section id="questions">
-  <h2 data-i18n="questions">Open Questions</h2>
-  {{OPEN_QUESTIONS}}
-</section>
-
-<section id="quiz" hidden>
-  <h2 data-i18n="quiz">Quiz</h2>
-  <div id="quiz-body"></div>
-</section>
-<script type="application/json" id="quiz-data">[]</script>
-<!-- SLOTS:END -->
-</main>
+{{- if .Lead}}
+<div class="lead">
+{{.Lead}}</div>
+{{- end}}
+{{.Body}}</main>
 </div>
 <script>
 (function () {
   "use strict";
   var root = document.documentElement;
-  var L = {
-    "zh-Hant": {
-      toc: "目錄", theme: "深色 / 淺色", stale: "這是快照：內容只對應下方基準，不代表現況。",
-      generated: "產出日期", mode: "模式", repo: "Repository", branch: "Branch", commit: "Commit",
-      worktree: "Working tree", range: "Diff 範圍", sources: "外部來源",
-      takeaways: "重點摘要", background: "背景脈絡（Background Intuition）", flow: "邏輯流程（Logical Flow）",
-      delta: "變更語意（Change Semantics）", intent: "明寫的意圖 vs. 推論的意圖",
-      assumptions: "隱含假設與爆炸半徑（Assumptions & Blast Radius）", questions: "待確認問題（Open Questions）",
-      quiz: "自我檢查（Quiz）", right: "正確", wrong: "不正確", quizError: "Quiz 資料無法解析，未顯示題目。"
-    },
-    en: { right: "Correct", wrong: "Incorrect", quizError: "Quiz data could not be parsed; no questions shown." }
-  };
-  var dict = L[root.lang] || L.en;
-  document.querySelectorAll("[data-i18n]").forEach(function (el) {
-    var text = dict[el.getAttribute("data-i18n")];
-    if (text) { el.textContent = text; }
-  });
-
-  var title = document.querySelector("main h1");
-  if (title) { document.title = title.textContent; }
 
   function stored() { try { return localStorage.getItem("wt-theme"); } catch (e) { return null; } }
   function applyTheme(theme) { root.setAttribute("data-theme", theme); }
@@ -221,25 +178,10 @@ figure.diagram figcaption { font-size: .875rem; color: var(--muted); margin-top:
   });
 
   function renderQuiz() {
-    var section = document.getElementById("quiz");
     var body = document.getElementById("quiz-body");
     var data = document.getElementById("quiz-data");
-    if (!section || !body || !data) { return; }
-    var items;
-    try { items = JSON.parse(data.textContent); } catch (e) { items = null; }
-    if (Array.isArray(items) && items.length === 0) { return; }
-    section.hidden = false;
-    var valid = Array.isArray(items) && items.every(function (item) {
-      return item && typeof item.q === "string" && Array.isArray(item.choices) && item.choices.length > 1 &&
-        Number.isInteger(item.answer) && item.answer >= 0 && item.answer < item.choices.length;
-    });
-    if (!valid) {
-      var error = document.createElement("p");
-      error.className = "quiz-error";
-      error.textContent = dict.quizError;
-      body.appendChild(error);
-      return;
-    }
+    if (!body || !data) { return; }
+    var items = JSON.parse(data.textContent);
     items.forEach(function (item, index) {
       var box = document.createElement("div");
       box.className = "quiz-item";
@@ -259,7 +201,7 @@ figure.diagram figcaption { font-size: .875rem; color: var(--muted); margin-top:
           if (!correct) { button.classList.add("wrong"); }
           var why = document.createElement("p");
           why.className = "why";
-          why.textContent = (correct ? dict.right : dict.wrong) + (item.why ? " — " + item.why : "");
+          why.textContent = (correct ? body.dataset.right : body.dataset.wrong) + " — " + item.why;
           box.appendChild(why);
         });
         box.appendChild(button);
@@ -270,18 +212,9 @@ figure.diagram figcaption { font-size: .875rem; color: var(--muted); margin-top:
   }
   renderQuiz();
 
-  var list = document.getElementById("toc-list");
   var links = {};
-  document.querySelectorAll("main > section[id], main > details[id]").forEach(function (section) {
-    var heading = section.querySelector("h2");
-    if (section.hidden || !heading) { return; }
-    var item = document.createElement("li");
-    var link = document.createElement("a");
-    link.href = "#" + section.id;
-    link.textContent = heading.textContent;
-    item.appendChild(link);
-    list.appendChild(item);
-    links[section.id] = link;
+  document.querySelectorAll("#toc-list a").forEach(function (link) {
+    links[link.getAttribute("href").slice(1)] = link;
   });
   var ids = Object.keys(links);
   var pinned = null;
